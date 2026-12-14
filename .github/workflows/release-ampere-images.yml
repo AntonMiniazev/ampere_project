@@ -1,17 +1,47 @@
 name: Release Ampere images
 
 on:
+  pull_request:
+    branches: [main]
   push:
+    branches: [main]
     tags:
       - "v*"
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  test:
+    name: Ruff and pytest for Ampere bootstrap and generator
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install locked test dependencies
+        run: |
+          python -m pip install uv==0.13.5
+          uv sync --locked --package ampere-bootstrap --package ampere-generator
+
+      - name: Run Ruff
+        run: uv run --no-sync ruff check docker/ampere_bootstrap docker/ampere_generator
+
+      - name: Run pytest
+        run: uv run --no-sync python -m pytest docker/ampere_bootstrap/tests docker/ampere_generator/tests -q --tb=short
+
   publish:
     name: Publish ${{ matrix.image }}
+    needs: test
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
