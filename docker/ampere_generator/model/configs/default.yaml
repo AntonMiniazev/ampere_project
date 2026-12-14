@@ -1,0 +1,43 @@
+target:
+  postgres_host: postgres.local
+  postgres_port: 5432
+  postgres_database: ampere_db
+  postgres_schema: ampere_source
+  dataset_id: "9eed6631-dea4-4a77-b50f-6e6e19b9d445"
+  contract_version: 100
+orders:
+  weekly_rate: 1.8
+  min_orders: 1
+  max_orders: 4
+  beta_alpha: 2.0
+clients:
+  churn_rates: [0.004, 0.007]
+  acquisition_rates: [0.006, 0.01]
+basket:
+  avg_products: 10
+  min_products: 5
+  max_products: 20
+  quantity_range: [1, 5]
+  weight_range: [0.1, 4.0]
+  beta_alpha: 2.0
+execution:
+  monthly_threshold_days: 30
+  max_buffer_bytes: 805306368
+  sql_batch_size: 256
+routing:
+  sources:
+    ids: [1]
+    weights: [1.0]
+  delivery_types:
+    ids: [1, 2, 3]
+    weights: [0.50, 0.35, 0.15]
+operating:
+  arrival_start_hour: 8
+  arrival_end_hour: 19
+  shift_start_hour: 8
+  shift_end_hour: 19
+  packing_seconds: 600
+  service_seconds: 2100
+  payment_method: card
+  settlement_delay_days: 1
+  basket_chunk_size: 256

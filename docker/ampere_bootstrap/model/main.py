@@ -1,0 +1,90 @@
+"""Select the PostgreSQL target and run the v2 bootstrap command.
+
+Use the check action to validate and generate seed data without connecting.
+Replacing an existing source requires interactive confirmation.
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
+from yaml import YAMLError
+
+from ampere_bootstrap.config import load_policy
+from ampere_bootstrap.persistence.bootstrap import PostgresBootstrap
+from ampere_bootstrap.seed.catalog import load_catalog
+from ampere_bootstrap.seed.population import build_seed_rows
+from ampere_bootstrap.settings import DatabaseSettings, PolicyOverrides, load_postgres_target
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the requested bootstrap action.
+
+    Args:
+        argv: Command-line arguments, or None to read the process arguments.
+
+    Returns:
+        Exit status, with zero for success or a cancelled reset.
+    """
+    parser = argparse.ArgumentParser(description="Provision the PostgreSQL source for Ampere generator v2.")
+    targets = parser.add_mutually_exclusive_group()
+    targets.add_argument("--config", type=Path, help="Bootstrap YAML with a PostgreSQL target")
+    targets.add_argument("--target-from-env", action="store_true", help="Read the target from environment variables")
+    parser.add_argument("--policy", type=Path, help="YAML overrides for the packaged bootstrap policy")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="Validate settings and seed data without connecting")
+    action.add_argument("--reset", action="store_true", help="Replace the selected v2 dataset after confirmation")
+    args = parser.parse_args(argv)
+
+    try:
+        target = (
+            DatabaseSettings()
+            if args.target_from_env
+            else DatabaseSettings.from_target(load_postgres_target(args.config))
+        )
+        overrides = PolicyOverrides().model_dump(exclude_none=True)
+        policy = load_policy(args.policy, overrides)
+        url = target.sqlalchemy_url()
+        if args.check:
+            rows = build_seed_rows(policy, load_catalog())
+            print(f"Validated {url.database}.{target.schema_name} with {sum(map(len, rows.values()))} seed rows")
+            return 0
+
+        if args.reset:
+            print(
+                f"Reset {url.database}.{target.schema_name} on {url.host}:{url.port or 5432}. "
+                "This permanently removes the existing Ampere tables and their data, then recreates them. "
+                "It also clears the generator's recorded progress for this source. "
+                f"It seeds {policy.n_of_init_clients:,} clients and {policy.n_delivery_resource:,} couriers. "
+                "Orders, payments, and tracking history will start empty."
+            )
+            try:
+                answer = input("Continue? [y/N] ")
+            except EOFError, KeyboardInterrupt:
+                answer = ""
+            if answer.strip().lower() != "y":
+                print("Reset cancelled.")
+                return 0
+
+        engine = create_engine(url)
+        try:
+            result = PostgresBootstrap(engine).run(target.schema_name, policy, reset=args.reset)
+        finally:
+            engine.dispose()
+    except YAMLError:
+        print("Ampere bootstrap: invalid YAML configuration", file=sys.stderr)
+        return 1
+    except (ValueError, OSError) as exc:
+        print(f"Ampere bootstrap: {exc}", file=sys.stderr)
+        return 1
+    except SQLAlchemyError as exc:
+        detail = getattr(getattr(exc, "orig", None), "sqlstate", None)
+        suffix = f" (SQLSTATE {detail})" if detail else ""
+        print(f"Ampere bootstrap: PostgreSQL provisioning failed{suffix}", file=sys.stderr)
+        return 1
+
+    state = "initialized" if result.created else "source tables already exist (use --reset to reseed)"
+    print(f"{url.database}.{result.schema} {state}")
+    return 0
