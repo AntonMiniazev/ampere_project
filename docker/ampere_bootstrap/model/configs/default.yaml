@@ -1,0 +1,15 @@
+target:
+  postgres_host: postgres.local
+  postgres_port: 5432
+  postgres_database: ampere_db
+  postgres_schema: ampere_source
+project_start_date: 2026-01-01
+n_of_init_clients: 20000
+n_delivery_resource: 700
+root_seed: 42
+registration_lookback_days: 14
+assortment_max_removed_per_category: 3
+delivery_type_weights:
+  1: 0.50
+  2: 0.35
+  3: 0.15

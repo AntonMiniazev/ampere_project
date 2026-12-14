@@ -1,0 +1,45 @@
+[project]
+name = "ampere-generator"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "AntonMiniazev", email = "minyazevae@outlook.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "faker>=40.43.0",
+    "numpy>=2.5.5",
+    "polars[rtcompat]==2.1.0",
+    "psutil>=7.2.2",
+    "psycopg[binary]>=3.3.2",
+    "pydantic>=2,<3",
+    "pydantic-settings>=2.12,<3",
+    "pyyaml>=6,<7",
+    "sqlalchemy>=2.0.43",
+]
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = [
+    "ampere_generator", 
+    "ampere_generator.configs", 
+    "ampere_generator.domain", 
+    "ampere_generator.utils",
+    "ampere_generator.persistence",
+    "ampere_generator.simulation",
+]
+
+[tool.setuptools.package-dir]
+ampere_generator = "model"
+
+[tool.setuptools.package-data]
+"ampere_generator.configs" = ["*.yaml"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

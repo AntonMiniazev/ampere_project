@@ -1,0 +1,48 @@
+[project]
+name = "ampere-bootstrap"
+version = "0.1.0"
+description = "PostgreSQL source provisioning for Ampere generator v2"
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    "faker>=37.3.0",
+    "psycopg[binary]>=3.3.2",
+    "pydantic>=2.12,<3",
+    "pydantic-settings>=2.12,<3",
+    "pyyaml>=6.0.2,<7",
+    "sqlalchemy>=2.0.43",
+]
+
+[project.scripts]
+ampere-bootstrap = "ampere_bootstrap.main:main"
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = [
+    "ampere_bootstrap",
+    "ampere_bootstrap.configs",
+    "ampere_bootstrap.domain",
+    "ampere_bootstrap.persistence",
+    "ampere_bootstrap.seed",
+    "ampere_bootstrap.seed.dictionaries",
+]
+
+[tool.setuptools.package-dir]
+ampere_bootstrap = "model"
+
+[tool.setuptools.package-data]
+"ampere_bootstrap.configs" = ["*.yaml"]
+"ampere_bootstrap.seed.dictionaries" = ["*.csv"]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0", "ruff>=0.11.13"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint.isort]
+known-first-party = ["ampere_bootstrap"]
+
