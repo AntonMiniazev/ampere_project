@@ -13,6 +13,9 @@ flowchart TD
     D_AMPERE__PRE_RAW__GENERATORS__DAILY["pre_raw<br/>generators<br/>daily<br/>schedule: 15 4 * * *"]
     D_AMPERE__PRE_RAW__GENERATORS__INIT["pre_raw<br/>generators<br/>init<br/>schedule: manual / triggered"]
     D_AMPERE__RAW_LANDING__POSTGRES_TO_LANDING__DAILY["raw_landing<br/>postgres_to_landing<br/>daily<br/>schedule: manual / triggered"]
+    D_AMPERE__SOURCE__GENERATORS__BACKFILL["source<br/>generators<br/>backfill<br/>schedule: manual / triggered"]
+    D_AMPERE__SOURCE__GENERATORS__DAILY["source<br/>generators<br/>daily<br/>schedule: manual / triggered"]
+    D_AMPERE__SOURCE__GENERATORS__INIT["source<br/>generators<br/>init<br/>schedule: manual / triggered"]
 
     START --> D_AMPERE__PRE_RAW__GENERATORS__DAILY
     D_AMPERE__CURIE__CACHE_REFRESH__POST_ICEBERG_GOLD -->|"upstream success; does not wait"| D_AMPERE__HOUSEKEEPING__ICEBERG_METADATA__WEEKLY
