@@ -29,6 +29,8 @@ ruff.toml
 !.devcontainer/devcontainer.json
 !.devcontainer/Dockerfile
 .devcontainer/devcontainer.env
+docker/ampere_generator/
+docker/ampere_bootstrap/
 
 # =========================
 # Secrets / Config

@@ -16,7 +16,7 @@ dependencies = [
     "itables>=2.9,<3",
     "numpy>=2.2.6",
     "pandas>=2.3.0,<3",
-    "polars>=1.37.1",
+    "polars[rtcompat]==2.1.0",
     "protobuf>=6.33,<7",
     "psycopg[binary]>=3.3.2",
     "pyarrow>=21.0.0",
@@ -27,4 +27,10 @@ dependencies = [
     "s3fs>=2025.9.0",
     "sqlalchemy>=2.0.43",
     "zstandard>=0.25.0",
+]
+
+[tool.uv.workspace]
+members = [
+    "docker/ampere_bootstrap",
+    "docker/ampere_generator",
 ]
