@@ -1,11 +1,12 @@
 """Select the PostgreSQL target and run the v2 bootstrap command.
 
 Use the check action to validate and generate seed data without connecting.
-Replacing an existing source requires interactive confirmation. Use the CDC
+Replacing a source requires confirmation through the prompt or CLI flag. Use the CDC
 reset option to recreate its Kafka topics as part of a homelab reset.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -42,20 +43,25 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("--check", action="store_true", help="Validate settings and seed data without connecting")
     action.add_argument("--reset", action="store_true", help="Replace the selected v2 dataset after confirmation")
     parser.add_argument("--reset-cdc", action="store_true", help="Also reset the Ampere CDC topics")
-    parser.add_argument("--kube-context", help="Kubernetes context for the CDC reset")
+    parser.add_argument("--confirm-reset", action="store_true", help="Confirm reset in a noninteractive job")
+    cluster_target = parser.add_mutually_exclusive_group()
+    cluster_target.add_argument("--kube-context", help="Kubernetes context for the CDC reset")
+    cluster_target.add_argument("--in-cluster", action="store_true", help="Use the bootstrap pod's service account")
     parser.add_argument("--kafka-bin", type=Path, help="Directory containing the Kafka CLI shell scripts")
     parser.add_argument("--kafka-broker", help="Ampere Kafka bootstrap server")
     parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client properties file")
     args = parser.parse_args(argv)
-    cdc_options = (args.kube_context, args.kafka_bin, args.kafka_broker, args.kafka_client_config)
+    cdc_options = (args.kafka_bin, args.kafka_broker, args.kafka_client_config)
+    if args.confirm_reset and not args.reset:
+        parser.error("--confirm-reset requires --reset")
     if args.reset_cdc:
-        if not args.reset or not all(cdc_options):
-            parser.error(
-                "--reset-cdc requires --reset, --kube-context, --kafka-bin, --kafka-broker and --kafka-client-config"
-            )
-        cdc = CdcReset(*cdc_options)
+        if not args.reset or not all(cdc_options) or not (args.kube_context or args.in_cluster):
+            parser.error("--reset-cdc requires --reset, a Kubernetes target and all three Kafka client options")
+        if args.in_cluster and not os.environ.get("KUBERNETES_SERVICE_HOST"):
+            parser.error("--in-cluster requires a Kubernetes pod")
+        cdc = CdcReset(args.kube_context, *cdc_options)
     else:
-        if any(cdc_options):
+        if any(cdc_options) or args.kube_context or args.in_cluster:
             parser.error("Kafka and Kubernetes options require --reset-cdc")
         cdc = None
 
@@ -88,13 +94,14 @@ def main(argv: list[str] | None = None) -> int:
                     "Keep the generator and all readers paused until the reset finishes. "
                     "Raw readers require a new epoch and checkpoint."
                 )
-            try:
-                answer = input("Continue? [y/N] ")
-            except EOFError, KeyboardInterrupt:
-                answer = ""
-            if answer.strip().lower() != "y":
-                print("Reset cancelled.")
-                return 0
+            if not args.confirm_reset:
+                try:
+                    answer = input("Continue? [y/N] ")
+                except EOFError, KeyboardInterrupt:
+                    answer = ""
+                if answer.strip().lower() != "y":
+                    print("Reset cancelled.")
+                    return 0
 
         engine = create_engine(url)
         try:

@@ -29,14 +29,14 @@ class CdcReset:
     """Administrative controls for an Ampere CDC reset.
 
     Attributes:
-        context: Kubernetes context for the Ampere Strimzi resources.
+        context: Kubernetes context, or None to use the pod service account.
         kafka_bin: Directory containing the Kafka CLI shell scripts.
         broker: Kafka bootstrap address for the selected cluster.
         client_config: Path to the Kafka admin client properties file.
         timeout: Time limit in seconds for a command or readiness check.
     """
 
-    context: str
+    context: str | None
     kafka_bin: Path
     broker: str
     client_config: Path
@@ -61,7 +61,8 @@ class CdcReset:
         return result.stdout
 
     def _kubectl(self, *args: str) -> str:
-        return self._run("kubectl", "--context", self.context, "--namespace", NAMESPACE, *args)
+        context_flags = ("--context", self.context) if self.context else ()
+        return self._run("kubectl", *context_flags, "--namespace", NAMESPACE, *args)
 
     def _connector(self) -> dict:
         return json.loads(self._kubectl("get", "kafkaconnector", CONNECTOR, "-o", "json"))

@@ -47,3 +47,42 @@ uv run --locked --package ampere_bootstrap --env-file .env python -m ampere_boot
 Pause the generator and Raw reader before confirming. Bootstrap waits for Debezium to stop, recreates the source, and reattaches its publication. It resets connector offsets and the replication slot and recreates the five table topics and the transaction topic under their existing names. It verifies that the data topics are empty and the Debezium task and slot are active before reporting success. Run the generator after success. Raw needs a new epoch and checkpoint because the recreated topics reuse offset numbers.
 
 If a step fails, keep the generator and Raw reader paused. Check the connector state and confirm which reset stages ran before retrying. PostgreSQL, Kafka, and Connect operations commit separately, and retrying the full command recreates the source again.
+
+## Run CDC reset from Airflow
+
+Choose a required `mode` when triggering the manual `ampere__source__generators__init` DAG.
+
+| Mode | Operation |
+| --- | --- |
+| `reset_postgres` | Recreate the PostgreSQL source and reset generator progress. |
+| `reset_postgres_and_kafka` | Recreate PostgreSQL, reattach the publication, and reset the CDC topics and offsets. |
+
+Pause generation and Raw before either reset. For an active CDC source, use the
+combined reset to keep the publication, Kafka topics, and new source aligned.
+If you do a PostgreSQL-only reset, rebind the publication and establish a fresh
+CDC boundary before using those topics again. After a successful combined reset,
+run the generator separately and use a fresh Raw epoch and checkpoint.
+
+Build the reset image from the matching bootstrap build. In Git Bash from the
+repository root, supply the base image, a kubectl version compatible with the
+cluster, and the published checksums for the Kafka 4.2.0 archive and the Linux
+kubectl binary for the image architecture.
+
+```bash
+docker build -f docker/ampere_bootstrap/Dockerfile.cdc-reset \
+  --build-arg BOOTSTRAP_IMAGE="$AMPERE_BOOTSTRAP_IMAGE" \
+  --build-arg KAFKA_SHA512="$AMPERE_KAFKA_SHA512" \
+  --build-arg KUBECTL_VERSION="$AMPERE_KUBECTL_VERSION" \
+  --build-arg KUBECTL_SHA256="$AMPERE_KUBECTL_SHA256" \
+  -t ampere-bootstrap-cdc-reset:local .
+```
+
+For deployment, configure `ampere_bootstrap_cdc_reset_image` and
+`ampere_cdc_admin_broker` in Airflow. The reset pod uses the
+`ampere-bootstrap-cdc-reset` service account and mounts the
+`ampere-bootstrap-cdc-admin` Secret in the `ampere` namespace. Its
+`client.properties` and referenced TLS files must be readable at
+`/var/run/ampere-cdc-admin`. The service account needs to read the Ampere Kafka
+resource and read and patch the designated Debezium connector. The Kafka
+identity needs the topic administration permissions described above. The pod
+must be able to reach the approved Kafka listener.
