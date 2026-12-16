@@ -29,4 +29,21 @@ Run `uv run --locked --package ampere_bootstrap pytest docker/ampere_bootstrap/t
 
 ## CDC boundary
 
-PostgreSQL stores the initial business rows. The bootstrap creates primary keys for the v2 tables, including `payments(order_id)` and `delivery_tracking(order_id)`, and stores the selected `orders.delivery_type_id` for restart recovery. Delivery tracking stores one current row with assignment, pickup, and delivery timestamps. Existing development schemas with the old two-row layout need a confirmed reset or a separate data migration. Provisioning uses PostgreSQL only. Connector setup and staged MinIO publication are separate integration work.
+PostgreSQL stores the initial business rows. The bootstrap creates primary keys for the v2 tables, including `payments(order_id)` and `delivery_tracking(order_id)`, and stores the selected `orders.delivery_type_id` for restart recovery. Delivery tracking stores one current row with assignment, pickup, and delivery timestamps. Existing development schemas with the old two-row layout need a confirmed reset or a separate data migration. The default bootstrap uses PostgreSQL only. The opt-in homelab reset also resets the configured CDC stream.
+
+## Homelab reset with CDC
+
+Use `--reset --reset-cdc` from Git Bash on the Windows development machine. Supply the Ampere Kubernetes context, Kafka CLI installation and local Kafka admin properties. The properties file must use the existing verified TLS configuration and permissions to describe, delete and create topics. The PostgreSQL role must own the publication and have permission to drop the connector's replication slot. Use this mode with the Ampere PG18 connector configured for `snapshot.mode=no_data`. Suspend GitOps reconciliation if it would override connector state while the reset runs.
+
+```bash
+uv run --locked --package ampere_bootstrap --env-file .env python -m ampere_bootstrap \
+  --reset --reset-cdc \
+  --kube-context kubernetes-admin@ampere-main \
+  --kafka-bin "$AMPERE_KAFKA_BIN" \
+  --kafka-broker "$AMPERE_KAFKA_BROKER" \
+  --kafka-client-config "$AMPERE_KAFKA_ADMIN_PROPERTIES"
+```
+
+Pause the generator and Raw reader before confirming. Bootstrap waits for Debezium to stop, recreates the source, and reattaches its publication. It resets connector offsets and the replication slot and recreates the five table topics and the transaction topic under their existing names. It verifies that the data topics are empty and the Debezium task and slot are active before reporting success. Run the generator after success. Raw needs a new epoch and checkpoint because the recreated topics reuse offset numbers.
+
+If a step fails, keep the generator and Raw reader paused. Check the connector state and confirm which reset stages ran before retrying. PostgreSQL, Kafka, and Connect operations commit separately, and retrying the full command recreates the source again.

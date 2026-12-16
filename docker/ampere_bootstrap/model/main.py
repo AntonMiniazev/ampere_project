@@ -1,7 +1,8 @@
 """Select the PostgreSQL target and run the v2 bootstrap command.
 
 Use the check action to validate and generate seed data without connecting.
-Replacing an existing source requires interactive confirmation.
+Replacing an existing source requires interactive confirmation. Use the CDC
+reset option to recreate its Kafka topics as part of a homelab reset.
 """
 
 import argparse
@@ -12,6 +13,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from yaml import YAMLError
 
+from ampere_bootstrap.cdc_reset import CdcReset, rebind_publication
 from ampere_bootstrap.config import load_policy
 from ampere_bootstrap.persistence.bootstrap import PostgresBootstrap
 from ampere_bootstrap.seed.catalog import load_catalog
@@ -26,7 +28,10 @@ def main(argv: list[str] | None = None) -> int:
         argv: Command-line arguments, or None to read the process arguments.
 
     Returns:
-        Exit status, with zero for success or a cancelled reset.
+        Zero for success or a cancelled reset, or one for a reported failure.
+
+    Raises:
+        SystemExit: Argument parsing requested help or rejected the command.
     """
     parser = argparse.ArgumentParser(description="Provision the PostgreSQL source for Ampere generator v2.")
     targets = parser.add_mutually_exclusive_group()
@@ -36,7 +41,23 @@ def main(argv: list[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check", action="store_true", help="Validate settings and seed data without connecting")
     action.add_argument("--reset", action="store_true", help="Replace the selected v2 dataset after confirmation")
+    parser.add_argument("--reset-cdc", action="store_true", help="Also reset the Ampere CDC topics")
+    parser.add_argument("--kube-context", help="Kubernetes context for the CDC reset")
+    parser.add_argument("--kafka-bin", type=Path, help="Directory containing the Kafka CLI shell scripts")
+    parser.add_argument("--kafka-broker", help="Ampere Kafka bootstrap server")
+    parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client properties file")
     args = parser.parse_args(argv)
+    cdc_options = (args.kube_context, args.kafka_bin, args.kafka_broker, args.kafka_client_config)
+    if args.reset_cdc:
+        if not args.reset or not all(cdc_options):
+            parser.error(
+                "--reset-cdc requires --reset, --kube-context, --kafka-bin, --kafka-broker and --kafka-client-config"
+            )
+        cdc = CdcReset(*cdc_options)
+    else:
+        if any(cdc_options):
+            parser.error("Kafka and Kubernetes options require --reset-cdc")
+        cdc = None
 
     try:
         target = (
@@ -60,6 +81,13 @@ def main(argv: list[str] | None = None) -> int:
                 f"It seeds {policy.n_of_init_clients:,} clients and {policy.n_delivery_resource:,} couriers. "
                 "Orders, payments, and tracking history will start empty."
             )
+            if cdc:
+                print(
+                    "This also stops the Ampere CDC connector and permanently recreates "
+                    "the five data topics and their transaction topic. "
+                    "Keep the generator and all readers paused until the reset finishes. "
+                    "Raw readers require a new epoch and checkpoint."
+                )
             try:
                 answer = input("Continue? [y/N] ")
             except EOFError, KeyboardInterrupt:
@@ -70,7 +98,15 @@ def main(argv: list[str] | None = None) -> int:
 
         engine = create_engine(url)
         try:
-            result = PostgresBootstrap(engine).run(target.schema_name, policy, reset=args.reset)
+            bootstrap = PostgresBootstrap(engine)
+            if cdc:
+                cdc.preflight(engine, url, target.schema_name)
+                cdc.stop()
+                result = bootstrap.run(target.schema_name, policy, reset=True, after_seed=rebind_publication)
+                cdc.finish(engine)
+                print("CDC reset verified. The five data topics are empty and ready for the generator.")
+            else:
+                result = bootstrap.run(target.schema_name, policy, reset=args.reset)
         finally:
             engine.dispose()
     except YAMLError:

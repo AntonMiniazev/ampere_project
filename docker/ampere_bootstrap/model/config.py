@@ -40,7 +40,12 @@ class BootstrapPolicy(BaseModel):
 
     @model_validator(mode="after")
     def valid_seed_ranges(self) -> Self:
-        """Validate delivery weighting and registration dates."""
+        """Return the policy after validating delivery and registration values.
+
+        Raises:
+            ValueError: No delivery type has a positive weight or registration
+                dates would fall outside the supported range.
+        """
         if not any(self.delivery_type_weights.values()):
             raise ValueError("At least one delivery type must have a positive weight")
         if self.registration_lookback_days >= self.project_start_date.toordinal():
@@ -57,6 +62,11 @@ def load_policy(path: Path | None = None, overrides: dict | None = None) -> Boot
 
     Returns:
         Validated seed policy ready for row generation.
+
+    Raises:
+        OSError: A policy file cannot be read.
+        YAMLError: A policy file contains invalid YAML.
+        ValueError: The policy is not a mapping or fails validation.
     """
     defaults = files("ampere_bootstrap.configs").joinpath("default.yaml")
     values = yaml.safe_load(defaults.read_text(encoding="utf-8"))
