@@ -1,0 +1,29 @@
+# The base is the regular ampere-bootstrap image built from this revision.
+ARG BOOTSTRAP_IMAGE
+FROM ${BOOTSTRAP_IMAGE}
+
+ARG KAFKA_VERSION=4.2.0
+ARG KAFKA_SHA512
+ARG KUBECTL_VERSION
+ARG KUBECTL_SHA256
+ARG TARGETARCH
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl default-jre-headless \
+    && rm -rf /var/lib/apt/lists/* \
+    && test -n "$KAFKA_SHA512" \
+    && test -n "$KUBECTL_VERSION" \
+    && test -n "$KUBECTL_SHA256" \
+    && test -n "$TARGETARCH" \
+    && curl --fail --silent --show-error --location \
+        "https://archive.apache.org/dist/kafka/${KAFKA_VERSION}/kafka_2.13-${KAFKA_VERSION}.tgz" \
+        --output /tmp/kafka.tgz \
+    && printf '%s  %s\n' "$KAFKA_SHA512" /tmp/kafka.tgz | sha512sum --check \
+    && mkdir -p /opt/kafka \
+    && tar -xzf /tmp/kafka.tgz --strip-components=1 -C /opt/kafka \
+    && rm /tmp/kafka.tgz \
+    && curl --fail --silent --show-error --location \
+        "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl" \
+        --output /usr/local/bin/kubectl \
+    && printf '%s  %s\n' "$KUBECTL_SHA256" /usr/local/bin/kubectl | sha256sum --check \
+    && chmod 0755 /usr/local/bin/kubectl

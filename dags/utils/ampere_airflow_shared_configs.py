@@ -2,12 +2,14 @@ from pathlib import Path
 
 import yaml
 from airflow.providers.cncf.kubernetes.secret import Secret
-from kubernetes.client import V1LocalObjectReference
+from kubernetes.client import V1LocalObjectReference, V1SecretVolumeSource, V1Volume, V1VolumeMount
 
 profiles_path = Path(__file__).with_name("ampere_airflow_secret_profiles.yaml")
 SECRET_CONTRACT = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
 
 BOOTSTRAP_IMAGE = "{{ var.value.ampere_bootstrap_image }}"
+CDC_RESET_IMAGE = "{{ var.value.ampere_bootstrap_cdc_reset_image }}"
+CDC_ADMIN_DIR = "/var/run/ampere-cdc-admin"
 SOURCE_TARGET_ENV = {
     "PGHOST": "{{ var.value.ampere_source_pg_host }}",
     "PGPORT": "{{ var.value.ampere_source_pg_port }}",
@@ -45,3 +47,32 @@ def pod_secrets(dag_id: str) -> list[Secret]:
 def pod_image_pull_secrets(dag_id: str) -> list[V1LocalObjectReference]:
     dag = SECRET_CONTRACT["source_dags"][dag_id]
     return [V1LocalObjectReference(name=name) for name in dag["image_pull_secrets"]]
+
+
+def bootstrap_cdc_pod_config() -> dict:
+    """Return the image, arguments and admin identity for the CDC reset pod."""
+    return {
+        "image": CDC_RESET_IMAGE,
+        "arguments": [
+            "--target-from-env",
+            "--reset",
+            "--reset-cdc",
+            "--confirm-reset",
+            "--in-cluster",
+            "--kafka-bin",
+            "/opt/kafka/bin",
+            "--kafka-broker",
+            "{{ var.value.ampere_cdc_admin_broker }}",
+            "--kafka-client-config",
+            f"{CDC_ADMIN_DIR}/client.properties",
+        ],
+        "service_account_name": "ampere-bootstrap-cdc-reset",
+        "labels": {"ampere.io/cdc-admin": "bootstrap"},
+        "volumes": [
+            V1Volume(
+                name="cdc-admin",
+                secret=V1SecretVolumeSource(secret_name="ampere-bootstrap-cdc-admin", default_mode=0o440),
+            ),
+        ],
+        "volume_mounts": [V1VolumeMount(name="cdc-admin", mount_path=CDC_ADMIN_DIR, read_only=True)],
+    }

@@ -45,7 +45,17 @@ CATALOG_TABLES = (
 
 
 def load_catalog() -> SeedFrames:
-    """Load packaged dictionaries with typed date and decimal values."""
+    """Load the packaged seed dictionaries.
+
+    Returns:
+        A mapping from table names to rows with typed dates, decimals, and
+        identifiers.
+
+    Raises:
+        OSError: A packaged CSV file cannot be read.
+        ValueError: A date or integer field cannot be parsed.
+        InvalidOperation: A decimal field cannot be parsed.
+    """
     root = files("ampere_bootstrap.seed.dictionaries")
     catalog: SeedFrames = {}
     for name in CATALOG_TABLES:
