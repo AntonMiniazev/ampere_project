@@ -1,30 +1,12 @@
-# The base is the regular ampere-bootstrap image built from this revision.
+# Supply the regular ampere-bootstrap image built from the same revision.
 ARG BOOTSTRAP_IMAGE
+FROM apache/kafka:4.2.0@sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9 AS kafka
+FROM eclipse-temurin:21-jre-noble@sha256:db4cf61361c5cea7f09b6bbfecfc909f5be488e00f8fb03a17c4426df1e05a25 AS java
+FROM registry.k8s.io/kubectl:v1.36.3@sha256:6e4fce3c83651edb91b74bc67701c5cd263dd8aa3cd4254b1798d6425a5ab789 AS kubectl
 FROM ${BOOTSTRAP_IMAGE}
 
-ARG KAFKA_VERSION=4.2.0
-# Kafka release checksum and Linux amd64 kubectl release checksum.
-ARG KAFKA_SHA512=16ce46e590ba915f01b720ea514445e49c88bf129cf4ceab88878b122d54ef24f0dedb88d0eb178957f58057a6c6a9adbea8b8059307585daea13129b85ba1d8
-ARG KUBECTL_VERSION=v1.36.3
-ARG KUBECTL_SHA256=ebbd080e7c2e275093b55915722043257eb24004363e20acb3c4d71919f88336
-ARG TARGETARCH
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl default-jre-headless \
-    && rm -rf /var/lib/apt/lists/* \
-    && test -n "$KAFKA_SHA512" \
-    && test -n "$KUBECTL_VERSION" \
-    && test -n "$KUBECTL_SHA256" \
-    && test -n "$TARGETARCH" \
-    && curl --fail --silent --show-error --location \
-        "https://archive.apache.org/dist/kafka/${KAFKA_VERSION}/kafka_2.13-${KAFKA_VERSION}.tgz" \
-        --output /tmp/kafka.tgz \
-    && printf '%s  %s\n' "$KAFKA_SHA512" /tmp/kafka.tgz | sha512sum --check \
-    && mkdir -p /opt/kafka \
-    && tar -xzf /tmp/kafka.tgz --strip-components=1 -C /opt/kafka \
-    && rm /tmp/kafka.tgz \
-    && curl --fail --silent --show-error --location \
-        "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl" \
-        --output /usr/local/bin/kubectl \
-    && printf '%s  %s\n' "$KUBECTL_SHA256" /usr/local/bin/kubectl | sha256sum --check \
-    && chmod 0755 /usr/local/bin/kubectl
+ENV JAVA_HOME=/opt/java/openjdk
+COPY --from=java /opt/java/openjdk /opt/java/openjdk
+COPY --from=kafka /opt/kafka/bin /opt/kafka/bin
+COPY --from=kafka /opt/kafka/libs /opt/kafka/libs
+COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
