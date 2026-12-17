@@ -1,0 +1,231 @@
+"""Reset the isolated Ampere CDC stream around a source bootstrap.
+
+Use this module with the opt-in bootstrap CLI. The reset coordinates Strimzi,
+PostgreSQL, and Kafka and requires the generator and Raw reader to be paused.
+"""
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from sqlalchemy import text
+from sqlalchemy.engine import URL, Connection, Engine
+
+from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
+
+TABLES = ("orders", "order_product", "order_status_history", "payments", "delivery_tracking")
+PREFIX = "ampere_source_cdc"
+CONNECTOR = "ampere-source-cdc-pg18"
+CLUSTER = "ampere-cdc"
+NAMESPACE = "ampere"
+SCHEMA = "ampere_source"
+TOPICS = tuple(f"{PREFIX}.{SCHEMA}.{name}" for name in TABLES) + (f"{PREFIX}.transaction",)
+
+
+@dataclass(frozen=True)
+class CdcReset:
+    """Administrative controls for an Ampere CDC reset.
+
+    Attributes:
+        broker: Kafka bootstrap address for the selected cluster.
+        strimzi: Kubernetes client scoped to the Ampere namespace.
+        kafka: Admin client for the same Kafka cluster.
+        timeout: Time limit in seconds for a readiness check.
+    """
+
+    broker: str
+    strimzi: StrimziAdmin
+    kafka: KafkaAdmin
+    timeout: int = 120
+
+    def _connector(self) -> dict:
+        return self.strimzi.get("kafkaconnectors", CONNECTOR)
+
+    def _wait(self, description: str, predicate: Callable[[], bool]) -> None:
+        """Poll until the readiness check succeeds or times out.
+
+        Args:
+            description: Condition named in the timeout error.
+            predicate: Check that returns True when the condition is met.
+
+        Raises:
+            ValueError: The condition was not met before the timeout.
+        """
+        deadline = time.monotonic() + self.timeout
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            time.sleep(2)
+        raise ValueError(f"Timed out waiting for {description}")
+
+    def preflight(self, engine: Engine, url: URL, schema: str) -> None:
+        """Validate the reset targets before stopping the connector.
+
+        Args:
+            engine: Connection factory for the bootstrap database.
+            url: Resolved bootstrap database URL.
+            schema: Source schema selected for bootstrap.
+
+        Raises:
+            ValueError: The target or available admin access does not match
+                the required reset configuration.
+            SQLAlchemyError: PostgreSQL rejected the preflight queries.
+        """
+        connector = self._connector()
+        config = connector["spec"]["config"]
+        expected = {
+            "database.dbname": "ampere_db",
+            "publication.name": PREFIX,
+            "slot.name": PREFIX,
+            "topic.prefix": PREFIX,
+            "publication.autocreate.mode": "disabled",
+            "snapshot.mode": "no_data",
+        }
+        pattern = {rf"{schema}\.{name}" for name in TABLES}
+        if (
+            schema != SCHEMA
+            or url.database != "ampere_db"
+            or connector["metadata"]["labels"].get("strimzi.io/cluster") != f"{CLUSTER}-connect"
+            or any(str(config.get(k)) != v for k, v in expected.items())
+            or set(config.get("table.include.list", "").split(",")) != pattern
+        ):
+            raise ValueError("CDC reset target does not match the Ampere source connector")
+        kafka = self.strimzi.get("kafkas", CLUSTER)
+        endpoints = {item["bootstrapServers"] for item in kafka["status"]["listeners"]}
+        for listener in kafka["spec"]["listeners"]:
+            for broker in listener.get("configuration", {}).get("brokers", []):
+                if broker.get("advertisedHost"):
+                    endpoints.add(f"{broker['advertisedHost']}:{broker.get('advertisedPort', listener['port'])}")
+        if self.broker not in endpoints:
+            raise ValueError("Kafka bootstrap server is not a listener on the selected Ampere Kafka resource")
+        expected_cluster_id = kafka["status"].get("clusterId")
+        if not expected_cluster_id or self.kafka.metadata().cluster_id != expected_cluster_id:
+            raise ValueError("Kafka broker cluster ID does not match the Strimzi resource")
+        with engine.connect() as conn:
+            publication_owner = conn.execute(
+                text("""
+                SELECT pg_has_role(pubowner, 'USAGE') OR
+                       (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+                FROM pg_publication WHERE pubname = :name AND NOT puballtables
+                """),
+                {"name": PREFIX},
+            ).scalar_one_or_none()
+            members = set(
+                conn.execute(
+                    text("""
+                SELECT schemaname, tablename FROM pg_publication_tables WHERE pubname = :name
+                """),
+                    {"name": PREFIX},
+                ).tuples()
+            )
+            slot = conn.execute(
+                text("""
+                SELECT database, plugin FROM pg_replication_slots WHERE slot_name = :name
+                """),
+                {"name": PREFIX},
+            ).one_or_none()
+            if not members.issubset({(SCHEMA, table) for table in TABLES}):
+                raise ValueError("The publication includes tables outside the Ampere CDC contract")
+            if slot is not None and tuple(slot) != (url.database, "pgoutput"):
+                raise ValueError("The existing replication slot does not match the Ampere CDC contract")
+            if publication_owner is not True:
+                raise ValueError("CDC reset requires ownership of the existing five-table publication")
+
+    def _set_state(self, state: str) -> None:
+        self.strimzi.patch_connector(CONNECTOR, {"spec": {"state": state}})
+
+    def stop(self) -> None:
+        """Stop Debezium and wait for Kafka Connect to report it stopped.
+
+        Raises:
+            ValueError: Strimzi could not stop the connector or confirm its
+                stopped state before the timeout.
+        """
+        self._set_state("stopped")
+        self._wait("Debezium to stop", lambda: self._connector_status().get("connector", {}).get("state") == "STOPPED")
+
+    def _connector_status(self) -> dict:
+        return self._connector().get("status", {}).get("connectorStatus", {}) or {}
+
+    def finish(self, engine: Engine) -> None:
+        """Recreate the CDC stream after the source reset commits.
+
+        Call after stopping Debezium and rebinding its publication. Keep the
+        generator paused until this method verifies the empty table topics
+        and an active replication slot. A failure can leave the reset partly
+        applied because PostgreSQL, Kafka, and Connect commit separately.
+
+        Args:
+            engine: Connection factory for the recreated source database.
+
+        Raises:
+            ValueError: An admin command or readiness check failed.
+            SQLAlchemyError: PostgreSQL rejected a slot operation.
+        """
+        with engine.begin() as conn:
+            conn.execute(
+                text("""
+                SELECT pg_drop_replication_slot(slot_name)
+                FROM pg_replication_slots
+                WHERE slot_name = :name AND database = current_database()
+                """),
+                {"name": PREFIX},
+            )
+        annotation = "strimzi.io/connector-offsets"
+        self.strimzi.patch_connector(CONNECTOR, {"metadata": {"annotations": {annotation: "reset"}}})
+        self._wait(
+            "Strimzi to clear connector offsets",
+            lambda: annotation not in self._connector()["metadata"].get("annotations", {}),
+        )
+
+        existing = self.kafka.metadata().topics
+        self.kafka.delete_topics([topic for topic in TOPICS if topic in existing])
+        self._wait(
+            "old CDC topics to disappear",
+            lambda: not set(TOPICS).intersection(self.kafka.metadata().topics),
+        )
+        self.kafka.create_topics(TOPICS)
+        self._wait("the recreated CDC topics to be empty", lambda: self.kafka.empty_topics(TOPICS))
+        self._set_state("running")
+        self._wait("Debezium connector and task to run", self._running)
+        self._wait("Debezium to activate its PostgreSQL slot", lambda: self._slot_active(engine))
+        if not self.kafka.empty_topics(TOPICS[:-1]):
+            raise ValueError("Unexpected records in the recreated CDC topics. Keep the generator paused and inspect.")
+
+    def _running(self) -> bool:
+        status = self._connector_status()
+        return status.get("connector", {}).get("state") == "RUNNING" and [
+            task.get("state") for task in status.get("tasks", [])
+        ] == ["RUNNING"]
+
+    @staticmethod
+    def _slot_active(engine: Engine) -> bool:
+        """Return whether the source database has an active CDC slot."""
+        with engine.connect() as conn:
+            return (
+                conn.execute(
+                    text("""
+                SELECT active FROM pg_replication_slots
+                WHERE slot_name = :name AND database = current_database() AND plugin = 'pgoutput'
+                """),
+                    {"name": PREFIX},
+                ).scalar_one_or_none()
+                is True
+            )
+
+
+def rebind_publication(conn: Connection, schema: str) -> None:
+    """Attach the publication to the recreated source tables.
+
+    Args:
+        conn: Connection inside the source bootstrap transaction.
+        schema: Ampere source schema whose new tables to publish.
+
+    Raises:
+        SQLAlchemyError: PostgreSQL rejected the publication change.
+    """
+    if schema != SCHEMA:
+        raise ValueError("CDC publication reset requires the ampere_source schema")
+    quote = conn.dialect.identifier_preparer.quote_identifier
+    names = ", ".join(f"{quote(schema)}.{quote(name)}" for name in TABLES)
+    conn.exec_driver_sql(f"ALTER PUBLICATION {quote(PREFIX)} SET TABLE {names}")

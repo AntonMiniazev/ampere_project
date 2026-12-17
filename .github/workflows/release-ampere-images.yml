@@ -35,6 +35,14 @@ jobs:
       - name: Run pytest
         run: uv run --no-sync python -m pytest docker/ampere_bootstrap/tests docker/ampere_generator/tests -q --tb=short
 
+      - name: Build and smoke-test the shared bootstrap image
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          docker build -f docker/ampere_bootstrap/Dockerfile -t ampere-bootstrap:ci .
+          docker run --rm ampere-bootstrap:ci --help | grep -- --reset-cdc
+          docker run --rm --entrypoint python ampere-bootstrap:ci -c "from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin"
+
   publish:
     name: Publish ${{ matrix.image }}
     needs: test

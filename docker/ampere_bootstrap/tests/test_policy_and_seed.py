@@ -45,6 +45,7 @@ def test_yaml_defaults_and_environment_overrides(tmp_path, monkeypatch):
         date(2026, 1, 1),
     )
 
+
 def test_seed_plan_is_repeatable_and_fits_the_schema():
     """Seed valid references and leave the business facts empty."""
     catalog = load_catalog()
@@ -136,3 +137,45 @@ def test_cli_reset_requires_one_confirmation(bootstrap_config, monkeypatch, caps
     else:
         make_engine.assert_not_called()
         assert "Reset cancelled." in output
+
+
+def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_config, monkeypatch):
+    """The DAG can confirm the reset without stdin and resume CDC after seeding."""
+    steps = []
+    cdc = Mock()
+    bootstrap = Mock()
+    bootstrap.run.return_value = BootstrapResult("test_source", created=True)
+    cdc.preflight.side_effect = lambda *args: steps.append("preflight")
+    cdc.stop.side_effect = lambda: steps.append("stop")
+    cdc.finish.side_effect = lambda *args: steps.append("finish")
+    bootstrap.run.side_effect = lambda *args, **kwargs: (
+        steps.append("bootstrap") or BootstrapResult("test_source", created=True)
+    )
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "192.0.2.1")
+    monkeypatch.setattr("builtins.input", Mock(side_effect=AssertionError("unexpected prompt")))
+    monkeypatch.setattr("ampere_bootstrap.main.create_engine", Mock())
+    monkeypatch.setattr("ampere_bootstrap.main.KafkaAdmin", Mock())
+    strimzi = Mock()
+    monkeypatch.setattr("ampere_bootstrap.main.StrimziAdmin", Mock(return_value=strimzi))
+    monkeypatch.setattr("ampere_bootstrap.main.CdcReset", Mock(return_value=cdc))
+    monkeypatch.setattr("ampere_bootstrap.main.PostgresBootstrap", Mock(return_value=bootstrap))
+
+    assert (
+        main(
+            [
+                *bootstrap_config,
+                "--reset",
+                "--reset-cdc",
+                "--confirm-reset",
+                "--in-cluster",
+                "--kafka-broker",
+                "broker:9093",
+                "--kafka-client-config",
+                "/config/client.json",
+            ]
+        )
+        == 0
+    )
+    assert steps == ["preflight", "stop", "bootstrap", "finish"]
+    strimzi.close.assert_called_once()
+    assert bootstrap.run.call_args.kwargs["after_seed"].__name__ == "rebind_publication"

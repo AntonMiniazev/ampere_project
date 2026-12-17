@@ -4,6 +4,8 @@ Bootstrap and generator use the same transaction lock to serialize changes to
 the source.
 """
 
+from collections.abc import Callable
+
 from sqlalchemy import column, inspect, select, table, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.schema import CreateSchema
@@ -35,7 +37,14 @@ class PostgresBootstrap:
             raise ValueError("Ampere bootstrap requires PostgreSQL")
         self.engine = engine
 
-    def run(self, schema: str, policy: BootstrapPolicy, *, reset: bool = False) -> BootstrapResult:
+    def run(
+        self,
+        schema: str,
+        policy: BootstrapPolicy,
+        *,
+        reset: bool = False,
+        after_seed: Callable[[Connection, str], None] | None = None,
+    ) -> BootstrapResult:
         """Create or reset the v2 business tables in one transaction.
 
         A reset also removes the generator's recorded progress for this source.
@@ -44,6 +53,8 @@ class PostgresBootstrap:
             schema: Destination PostgreSQL schema.
             policy: Policy that determines which rows to seed.
             reset: Whether to replace existing Ampere tables.
+            after_seed: Optional callback that receives the transaction connection
+            and schema after seeding. If it raises, the transaction rolls back.
 
         Returns:
             Provisioning outcome identifying the schema and whether rows were
@@ -87,6 +98,8 @@ class PostgresBootstrap:
                 seed = rows.get(table.name, [])
                 for start in range(0, len(seed), INSERT_BATCH_SIZE):
                     connection.execute(table.insert(), seed[start : start + INSERT_BATCH_SIZE])
+            if after_seed is not None:
+                after_seed(connection, schema)
         return BootstrapResult(schema, created=True)
 
 

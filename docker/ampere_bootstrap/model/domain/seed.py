@@ -17,6 +17,7 @@ class BootstrapResult:
         schema: Target PostgreSQL schema.
         created: Whether the source tables were created or reset.
     """
+
     schema: str
     created: bool
 

@@ -18,6 +18,7 @@ from sqlalchemy.exc import ArgumentError
 
 class EnvSettings(BaseSettings):
     """Base settings for environment-backed bootstrap options."""
+
     model_config = SettingsConfigDict(
         case_sensitive=True, extra="ignore", env_ignore_empty=True, frozen=True, hide_input_in_errors=True
     )
@@ -52,6 +53,8 @@ def load_postgres_target(path: Path | None = None) -> PostgresTarget:
 
     Raises:
         OSError: The requested configuration cannot be read.
+        YAMLError: The configuration is invalid YAML.
+        ValueError: The target mapping is missing or fails validation.
     """
     resource = path if path is not None else files("ampere_bootstrap.configs").joinpath("default.yaml")
     config = yaml.safe_load(resource.read_text(encoding="utf-8"))
@@ -72,6 +75,7 @@ class DatabaseSettings(EnvSettings):
         user: Login role.
         password: Login password stored as a secret.
     """
+
     schema_name: str = Field(min_length=1, max_length=63, validation_alias="SCHEMA_INIT")
     database_url: SecretStr | None = Field(None, validation_alias="DATABASE_URL")
     host: str | None = Field(None, validation_alias="PGHOST")
@@ -107,7 +111,12 @@ class DatabaseSettings(EnvSettings):
 
     @model_validator(mode="after")
     def check_connection(self) -> Self:
-        """Validate the required PostgreSQL connection fields."""
+        """Return the settings after validating the PostgreSQL connection.
+
+        Raises:
+            ValueError: Credentials are missing or the connection URL is
+                unsupported.
+        """
         if self.database_url is None and not all((self.host, self.database, self.user, self.password)):
             raise ValueError("Supply DATABASE_URL or PGHOST, PGDATABASE, PGUSER and PGPASSWORD")
         url = self.sqlalchemy_url()
@@ -141,6 +150,7 @@ class PolicyOverrides(EnvSettings):
         n_delivery_resource: Override for initial courier count.
         root_seed: Override for the bootstrap seed.
     """
+
     project_start_date: date | None = Field(None, validation_alias="PROJECT_START_DATE")
     n_of_init_clients: int | None = Field(None, validation_alias="N_OF_INIT_CLIENTS")
     n_delivery_resource: int | None = Field(None, validation_alias="N_DELIVERY_RESOURCE")
