@@ -8,9 +8,7 @@ profiles_path = Path(__file__).with_name("ampere_airflow_secret_profiles.yaml")
 SECRET_CONTRACT = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
 
 BOOTSTRAP_IMAGE = "{{ var.value.ampere_bootstrap_image }}"
-CDC_RESET_IMAGE_KEY = "ampere_bootstrap_cdc_reset_image"
 CDC_ADMIN_BROKER_KEY = "ampere_cdc_admin_broker"
-CDC_RESET_IMAGE = "{{ var.value." + CDC_RESET_IMAGE_KEY + " }}"
 CDC_ADMIN_DIR = "/var/run/ampere-cdc-admin"
 SOURCE_TARGET_ENV = {
     "PGHOST": "{{ var.value.ampere_source_pg_host }}",
@@ -54,19 +52,17 @@ def pod_image_pull_secrets(dag_id: str) -> list[V1LocalObjectReference]:
 def bootstrap_cdc_pod_config() -> dict:
     """Return the image, arguments and admin identity for the CDC reset pod."""
     return {
-        "image": CDC_RESET_IMAGE,
+        "image": BOOTSTRAP_IMAGE,
         "arguments": [
             "--target-from-env",
             "--reset",
             "--reset-cdc",
             "--confirm-reset",
             "--in-cluster",
-            "--kafka-bin",
-            "/opt/kafka/bin",
             "--kafka-broker",
             "{{ var.value." + CDC_ADMIN_BROKER_KEY + " }}",
             "--kafka-client-config",
-            f"{CDC_ADMIN_DIR}/client.properties",
+            f"{CDC_ADMIN_DIR}/client.json",
         ],
         "service_account_name": "ampere-bootstrap-cdc-reset",
         "labels": {"ampere.io/cdc-admin": "bootstrap"},

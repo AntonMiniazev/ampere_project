@@ -10,11 +10,13 @@ import os
 import sys
 from pathlib import Path
 
+from confluent_kafka import KafkaException
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from yaml import YAMLError
 
-from ampere_bootstrap.cdc_reset import CdcReset, rebind_publication
+from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
+from ampere_bootstrap.cdc_reset import NAMESPACE, CdcReset, rebind_publication
 from ampere_bootstrap.config import load_policy
 from ampere_bootstrap.persistence.bootstrap import PostgresBootstrap
 from ampere_bootstrap.seed.catalog import load_catalog
@@ -47,23 +49,20 @@ def main(argv: list[str] | None = None) -> int:
     cluster_target = parser.add_mutually_exclusive_group()
     cluster_target.add_argument("--kube-context", help="Kubernetes context for the CDC reset")
     cluster_target.add_argument("--in-cluster", action="store_true", help="Use the bootstrap pod's service account")
-    parser.add_argument("--kafka-bin", type=Path, help="Directory containing the Kafka CLI shell scripts")
     parser.add_argument("--kafka-broker", help="Ampere Kafka bootstrap server")
-    parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client properties file")
+    parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client JSON file")
     args = parser.parse_args(argv)
-    cdc_options = (args.kafka_bin, args.kafka_broker, args.kafka_client_config)
+    cdc_options = (args.kafka_broker, args.kafka_client_config)
     if args.confirm_reset and not args.reset:
         parser.error("--confirm-reset requires --reset")
     if args.reset_cdc:
         if not args.reset or not all(cdc_options) or not (args.kube_context or args.in_cluster):
-            parser.error("--reset-cdc requires --reset, a Kubernetes target and all three Kafka client options")
+            parser.error("--reset-cdc requires --reset, a Kubernetes target and both Kafka client options")
         if args.in_cluster and not os.environ.get("KUBERNETES_SERVICE_HOST"):
             parser.error("--in-cluster requires a Kubernetes pod")
-        cdc = CdcReset(args.kube_context, *cdc_options)
     else:
         if any(cdc_options) or args.kube_context or args.in_cluster:
             parser.error("Kafka and Kubernetes options require --reset-cdc")
-        cdc = None
 
     try:
         target = (
@@ -87,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"It seeds {policy.n_of_init_clients:,} clients and {policy.n_delivery_resource:,} couriers. "
                 "Orders, payments, and tracking history will start empty."
             )
-            if cdc:
+            if args.reset_cdc:
                 print(
                     "This also stops the Ampere CDC connector and permanently recreates "
                     "the five data topics and their transaction topic. "
@@ -106,11 +105,17 @@ def main(argv: list[str] | None = None) -> int:
         engine = create_engine(url)
         try:
             bootstrap = PostgresBootstrap(engine)
-            if cdc:
-                cdc.preflight(engine, url, target.schema_name)
-                cdc.stop()
-                result = bootstrap.run(target.schema_name, policy, reset=True, after_seed=rebind_publication)
-                cdc.finish(engine)
+            if args.reset_cdc:
+                kafka = KafkaAdmin(*cdc_options, timeout=120)
+                strimzi = StrimziAdmin(args.kube_context, NAMESPACE, timeout=30)
+                try:
+                    cdc = CdcReset(args.kafka_broker, strimzi, kafka)
+                    cdc.preflight(engine, url, target.schema_name)
+                    cdc.stop()
+                    result = bootstrap.run(target.schema_name, policy, reset=True, after_seed=rebind_publication)
+                    cdc.finish(engine)
+                finally:
+                    strimzi.close()
                 print("CDC reset verified. The five data topics are empty and ready for the generator.")
             else:
                 result = bootstrap.run(target.schema_name, policy, reset=args.reset)
@@ -121,6 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (ValueError, OSError) as exc:
         print(f"Ampere bootstrap: {exc}", file=sys.stderr)
+        return 1
+    except KafkaException as exc:
+        error = exc.args[0]
+        print(f"Ampere bootstrap: Kafka reset failed ({error.name()})", file=sys.stderr)
         return 1
     except SQLAlchemyError as exc:
         detail = getattr(getattr(exc, "orig", None), "sqlstate", None)

@@ -1,9 +1,10 @@
-"""Exercise the destructive workflow using fake admin clients."""
+"""Exercise the CDC reset flow through fake Kafka and Strimzi clients."""
 
 from contextlib import contextmanager
-from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from ampere_bootstrap.cdc_reset import TOPICS, CdcReset
+from ampere_bootstrap.cdc_reset import CONNECTOR, TOPICS, CdcReset
 
 
 def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch):
@@ -21,37 +22,41 @@ def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch)
 
             yield Connection()
 
-    def kafka(self, command, action, *args):
-        if action == "--list":
-            return "\n".join(sorted(topics))
-        if action == "--delete":
-            name = args[1].replace("\\.", ".")
-            topics.remove(name)
-            old_topics.remove(name)
-        elif action == "--create":
-            name = args[1]
-            assert name not in old_topics
-            topics.add(name)
+    def delete_topics(names):
+        assert set(names) == set(TOPICS)
+        topics.difference_update(names)
+        old_topics.difference_update(names)
+        events.append("delete topics")
+
+    def create_topics(names):
+        assert set(names) == set(TOPICS)
+        assert not old_topics.intersection(names)
+        topics.update(names)
+        events.append("create topics")
+
+    def patch_connector(name, body):
+        assert name == CONNECTOR
+        if "metadata" in body:
+            assert body == {"metadata": {"annotations": {"strimzi.io/connector-offsets": "reset"}}}
+            events.append("reset offsets")
         else:
-            assert command == "kafka-get-offsets"
-            name = args[0].replace("\\.", ".")
-            assert name in topics
-            return f"{name}:0:0"
-        events.append((action, name))
-        return ""
+            assert body == {"spec": {"state": "running"}}
+            assert topics == {*TOPICS, "unrelated"}
+            assert old_topics == {"unrelated"}
+            events.append("running")
 
-    def set_state(self, state):
-        assert state == "running"
-        assert topics == {*TOPICS, "unrelated"}
-        assert old_topics == {"unrelated"}
-        events.append(state)
-
-    monkeypatch.setattr(CdcReset, "_kafka", kafka)
-    monkeypatch.setattr(CdcReset, "_kubectl", lambda self, *args: events.append("reset offsets"))
-    monkeypatch.setattr(CdcReset, "_connector", lambda self: {"metadata": {}})
-    monkeypatch.setattr(CdcReset, "_set_state", set_state)
+    kafka = Mock()
+    kafka.metadata.side_effect = lambda: SimpleNamespace(topics=dict.fromkeys(topics))
+    kafka.delete_topics.side_effect = delete_topics
+    kafka.create_topics.side_effect = create_topics
+    kafka.empty_topics.side_effect = lambda names: set(names).issubset(topics)
+    strimzi = Mock()
+    strimzi.get.return_value = {"metadata": {}}
+    strimzi.patch_connector.side_effect = patch_connector
     monkeypatch.setattr(CdcReset, "_running", lambda self: True)
     monkeypatch.setattr(CdcReset, "_slot_active", staticmethod(lambda engine: True))
-    CdcReset("test", Path("."), "broker", Path("admin.properties")).finish(Engine())
-    assert events[:2] == ["drop slot", "reset offsets"]
-    assert events[-1] == "running"
+
+    CdcReset("broker", strimzi, kafka).finish(Engine())
+
+    assert events == ["drop slot", "reset offsets", "delete topics", "create topics", "running"]
+    assert [call.args[0] for call in kafka.empty_topics.call_args_list] == [TOPICS, TOPICS[:-1]]

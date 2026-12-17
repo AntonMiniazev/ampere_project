@@ -33,15 +33,34 @@ PostgreSQL stores the initial business rows. The bootstrap creates primary keys 
 
 ## Homelab reset with CDC
 
-Use `--reset --reset-cdc` from Git Bash on the Windows development machine. Supply the Ampere Kubernetes context, Kafka CLI installation and local Kafka admin properties. The properties file must use the existing verified TLS configuration and permissions to describe, delete and create topics. The PostgreSQL role must own the publication and have permission to drop the connector's replication slot. Use this mode with the Ampere PG18 connector configured for `snapshot.mode=no_data`. Suspend GitOps reconciliation if it would override connector state while the reset runs.
+Use `--reset --reset-cdc` from Git Bash on the Windows development machine.
+Supply the Kubernetes context and a Kafka admin client JSON file. The
+PostgreSQL role must own the publication and have permission to drop the
+connector's replication slot. Use the Ampere PG18 connector configured for
+`snapshot.mode=no_data`. Coordinate GitOps reconciliation if it would override
+connector state while the reset runs.
+
+```json
+{
+  "security.protocol": "SSL",
+  "ssl.ca.location": "/var/run/ampere-cdc-admin/ca.crt",
+  "ssl.certificate.location": "/var/run/ampere-cdc-admin/user.crt",
+  "ssl.key.location": "/var/run/ampere-cdc-admin/user.key"
+}
+```
+
+This example uses PEM files for mutual TLS. Set the paths for the environment
+running bootstrap and keep the actual client config and credentials outside
+Git. Use librdkafka option names. Java client properties and Java keystore or
+truststore settings must be converted for the native client. The bootstrap
+forces broker certificate and hostname verification.
 
 ```bash
 uv run --locked --package ampere_bootstrap --env-file .env python -m ampere_bootstrap \
   --reset --reset-cdc \
   --kube-context kubernetes-admin@ampere-main \
-  --kafka-bin "$AMPERE_KAFKA_BIN" \
   --kafka-broker "$AMPERE_KAFKA_BROKER" \
-  --kafka-client-config "$AMPERE_KAFKA_ADMIN_PROPERTIES"
+  --kafka-client-config "$AMPERE_KAFKA_ADMIN_JSON"
 ```
 
 Pause the generator and Raw reader before confirming. Bootstrap waits for Debezium to stop, recreates the source, and reattaches its publication. It resets connector offsets and the replication slot and recreates the five table topics and the transaction topic under their existing names. It verifies that the data topics are empty and the Debezium task and slot are active before reporting success. Run the generator after success. Raw needs a new epoch and checkpoint because the recreated topics reuse offset numbers.
@@ -63,22 +82,15 @@ If you do a PostgreSQL-only reset, rebind the publication and establish a fresh
 CDC boundary before using those topics again. After a successful combined reset,
 run the generator separately and use a fresh Raw epoch and checkpoint.
 
-The Ampere release workflow publishes `ampere-bootstrap-cdc-reset` with the
-same numeric tag as `ampere-bootstrap`. For a local Linux amd64 build, run from
-the repository root in Git Bash with the matching bootstrap image as the base.
+Both modes use the regular `ampere-bootstrap` image, built from
+`docker/ampere_bootstrap/Dockerfile`. Publish a release containing the native
+clients and point `ampere_bootstrap_image` at it.
 
-```bash
-docker build -f docker/ampere_bootstrap/Dockerfile.cdc-reset \
-  --build-arg BOOTSTRAP_IMAGE="$AMPERE_BOOTSTRAP_IMAGE" \
-  -t ampere-bootstrap-cdc-reset:local .
-```
-
-For deployment, configure `ampere_bootstrap_cdc_reset_image` and
-`ampere_cdc_admin_broker` in Airflow. The reset pod uses the
-`ampere-bootstrap-cdc-reset` service account and mounts the
-`ampere-bootstrap-cdc-admin` Secret in the `ampere` namespace. Its
-`client.properties` and referenced TLS files must be readable at
-`/var/run/ampere-cdc-admin`. The service account needs to read the Ampere Kafka
-resource and read and patch the designated Debezium connector. The Kafka
-identity needs the topic administration permissions described above. The pod
-must be able to reach the approved Kafka listener.
+Configure `ampere_cdc_admin_broker` in Airflow for the combined reset. Its pod
+uses the `ampere-bootstrap-cdc-reset` service account and mounts
+`ampere-bootstrap-cdc-admin` in the `ampere` namespace. Provide `client.json`
+and the TLS files it references under `/var/run/ampere-cdc-admin`. The service
+account needs to read Kafka `ampere-cdc` and read and patch KafkaConnector
+`ampere-source-cdc-pg18`. The Kafka identity needs describe, create and delete
+access to the five table topics and transaction topic. The pod must be able to
+reach the approved Kafka listener.

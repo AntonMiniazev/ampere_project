@@ -154,6 +154,9 @@ def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_conf
     monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "192.0.2.1")
     monkeypatch.setattr("builtins.input", Mock(side_effect=AssertionError("unexpected prompt")))
     monkeypatch.setattr("ampere_bootstrap.main.create_engine", Mock())
+    monkeypatch.setattr("ampere_bootstrap.main.KafkaAdmin", Mock())
+    strimzi = Mock()
+    monkeypatch.setattr("ampere_bootstrap.main.StrimziAdmin", Mock(return_value=strimzi))
     monkeypatch.setattr("ampere_bootstrap.main.CdcReset", Mock(return_value=cdc))
     monkeypatch.setattr("ampere_bootstrap.main.PostgresBootstrap", Mock(return_value=bootstrap))
 
@@ -165,15 +168,14 @@ def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_conf
                 "--reset-cdc",
                 "--confirm-reset",
                 "--in-cluster",
-                "--kafka-bin",
-                "/opt/kafka/bin",
                 "--kafka-broker",
                 "broker:9093",
                 "--kafka-client-config",
-                "/config/client.properties",
+                "/config/client.json",
             ]
         )
         == 0
     )
     assert steps == ["preflight", "stop", "bootstrap", "finish"]
+    strimzi.close.assert_called_once()
     assert bootstrap.run.call_args.kwargs["after_seed"].__name__ == "rebind_publication"

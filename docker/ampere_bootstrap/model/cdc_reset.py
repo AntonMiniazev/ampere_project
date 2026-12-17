@@ -4,16 +4,14 @@ Use this module with the opt-in bootstrap CLI. The reset coordinates Strimzi,
 PostgreSQL, and Kafka and requires the generator and Raw reader to be paused.
 """
 
-import json
-import re
-import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.engine import URL, Connection, Engine
+
+from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
 
 TABLES = ("orders", "order_product", "order_status_history", "payments", "delivery_tracking")
 PREFIX = "ampere_source_cdc"
@@ -29,64 +27,19 @@ class CdcReset:
     """Administrative controls for an Ampere CDC reset.
 
     Attributes:
-        context: Kubernetes context, or None to use the pod service account.
-        kafka_bin: Directory containing the Kafka CLI shell scripts.
         broker: Kafka bootstrap address for the selected cluster.
-        client_config: Path to the Kafka admin client properties file.
-        timeout: Time limit in seconds for a command or readiness check.
+        strimzi: Kubernetes client scoped to the Ampere namespace.
+        kafka: Admin client for the same Kafka cluster.
+        timeout: Time limit in seconds for a readiness check.
     """
 
-    context: str | None
-    kafka_bin: Path
     broker: str
-    client_config: Path
+    strimzi: StrimziAdmin
+    kafka: KafkaAdmin
     timeout: int = 120
 
-    def _run(self, *args: str) -> str:
-        """Run an administrative command and return its standard output.
-
-        Args:
-            *args: Executable and arguments passed directly to the subprocess.
-
-        Returns:
-            Standard output from the successful command.
-
-        Raises:
-            ValueError: The command could not run, failed, or timed out.
-        """
-        try:
-            result = subprocess.run(args, capture_output=True, text=True, check=True, timeout=self.timeout)
-        except (OSError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as exc:
-            raise ValueError(f"{Path(args[0]).name} failed during CDC reset ({type(exc).__name__})") from exc
-        return result.stdout
-
-    def _kubectl(self, *args: str) -> str:
-        context_flags = ("--context", self.context) if self.context else ()
-        return self._run("kubectl", *context_flags, "--namespace", NAMESPACE, *args)
-
     def _connector(self) -> dict:
-        return json.loads(self._kubectl("get", "kafkaconnector", CONNECTOR, "-o", "json"))
-
-    def _kafka(self, command: str, *args: str) -> str:
-        # Use the standard Kafka shell tools from Git Bash or a Linux installation.
-        """Run a Kafka CLI operation against the configured broker.
-
-        Args:
-            command: Kafka shell script name without its extension.
-            *args: Options specific to the Kafka operation.
-
-        Returns:
-            Standard output from the successful command.
-        """
-        return self._run(
-            "bash",
-            str(self.kafka_bin / f"{command}.sh"),
-            "--bootstrap-server",
-            self.broker,
-            "--command-config",
-            str(self.client_config),
-            *args,
-        )
+        return self.strimzi.get("kafkaconnectors", CONNECTOR)
 
     def _wait(self, description: str, predicate: Callable[[], bool]) -> None:
         """Poll until the readiness check succeeds or times out.
@@ -137,7 +90,7 @@ class CdcReset:
             or set(config.get("table.include.list", "").split(",")) != pattern
         ):
             raise ValueError("CDC reset target does not match the Ampere source connector")
-        kafka = json.loads(self._kubectl("get", "kafka", CLUSTER, "-o", "json"))
+        kafka = self.strimzi.get("kafkas", CLUSTER)
         endpoints = {item["bootstrapServers"] for item in kafka["status"]["listeners"]}
         for listener in kafka["spec"]["listeners"]:
             for broker in listener.get("configuration", {}).get("brokers", []):
@@ -145,11 +98,9 @@ class CdcReset:
                     endpoints.add(f"{broker['advertisedHost']}:{broker.get('advertisedPort', listener['port'])}")
         if self.broker not in endpoints:
             raise ValueError("Kafka bootstrap server is not a listener on the selected Ampere Kafka resource")
-        if not self.client_config.is_file():
-            raise ValueError("Kafka admin client properties file is missing")
-        # Fail before stopping the connector if the supported admin clients are unavailable.
-        self._kafka("kafka-topics", "--list")
-        self._kafka("kafka-get-offsets", "--topic", TOPICS[0], "--time", "-1")
+        expected_cluster_id = kafka["status"].get("clusterId")
+        if not expected_cluster_id or self.kafka.metadata().cluster_id != expected_cluster_id:
+            raise ValueError("Kafka broker cluster ID does not match the Strimzi resource")
         with engine.connect() as conn:
             publication_owner = conn.execute(
                 text("""
@@ -181,9 +132,7 @@ class CdcReset:
                 raise ValueError("CDC reset requires ownership of the existing five-table publication")
 
     def _set_state(self, state: str) -> None:
-        self._kubectl(
-            "patch", "kafkaconnector", CONNECTOR, "--type=merge", "-p", json.dumps({"spec": {"state": state}})
-        )
+        self.strimzi.patch_connector(CONNECTOR, {"spec": {"state": state}})
 
     def stop(self) -> None:
         """Stop Debezium and wait for Kafka Connect to report it stopped.
@@ -199,7 +148,6 @@ class CdcReset:
         return self._connector().get("status", {}).get("connectorStatus", {}) or {}
 
     def finish(self, engine: Engine) -> None:
-        # Drop only the stopped connector's slot and clear only its Connect offsets.
         """Recreate the CDC stream after the source reset commits.
 
         Call after stopping Debezium and rebinding its publication. Keep the
@@ -224,48 +172,25 @@ class CdcReset:
                 {"name": PREFIX},
             )
         annotation = "strimzi.io/connector-offsets"
-        self._kubectl("annotate", "kafkaconnector", CONNECTOR, f"{annotation}=reset", "--overwrite")
+        self.strimzi.patch_connector(CONNECTOR, {"metadata": {"annotations": {annotation: "reset"}}})
         self._wait(
             "Strimzi to clear connector offsets",
             lambda: annotation not in self._connector()["metadata"].get("annotations", {}),
         )
 
-        existing = set(self._kafka("kafka-topics", "--list").splitlines())
-        for topic in TOPICS:
-            if topic in existing:
-                self._kafka("kafka-topics", "--delete", "--topic", re.escape(topic))
+        existing = self.kafka.metadata().topics
+        self.kafka.delete_topics([topic for topic in TOPICS if topic in existing])
         self._wait(
             "old CDC topics to disappear",
-            lambda: not set(TOPICS).intersection(self._kafka("kafka-topics", "--list").splitlines()),
+            lambda: not set(TOPICS).intersection(self.kafka.metadata().topics),
         )
-        for topic in TOPICS:
-            self._kafka(
-                "kafka-topics",
-                "--create",
-                "--topic",
-                topic,
-                "--partitions",
-                "1",
-                "--replication-factor",
-                "1",
-                "--config",
-                "cleanup.policy=delete",
-                "--config",
-                "retention.ms=604800000",
-                "--config",
-                "retention.bytes=1073741824",
-            )
-        for topic in TOPICS:
-            offsets = self._kafka("kafka-get-offsets", "--topic", re.escape(topic), "--time", "-1")
-            if offsets.strip() != f"{topic}:0:0":
-                raise ValueError(f"Expected empty CDC topic {topic}. Keep the generator paused and inspect the reset.")
+        self.kafka.create_topics(TOPICS)
+        self._wait("the recreated CDC topics to be empty", lambda: self.kafka.empty_topics(TOPICS))
         self._set_state("running")
         self._wait("Debezium connector and task to run", self._running)
         self._wait("Debezium to activate its PostgreSQL slot", lambda: self._slot_active(engine))
-        for topic in TOPICS[:-1]:
-            offsets = self._kafka("kafka-get-offsets", "--topic", re.escape(topic), "--time", "-1")
-            if offsets.strip() != f"{topic}:0:0":
-                raise ValueError(f"Unexpected records in {topic}. Keep the generator paused and inspect the reset.")
+        if not self.kafka.empty_topics(TOPICS[:-1]):
+            raise ValueError("Unexpected records in the recreated CDC topics. Keep the generator paused and inspect.")
 
     def _running(self) -> bool:
         status = self._connector_status()

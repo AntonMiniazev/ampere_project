@@ -11,7 +11,6 @@ from utils.ampere_airflow_shared_configs import (
     pod_image_pull_secrets,
     BOOTSTRAP_IMAGE,
     CDC_ADMIN_BROKER_KEY,
-    CDC_RESET_IMAGE_KEY,
     SOURCE_TARGET_ENV,
     SOURCE_POD_DEFAULTS,
 )
@@ -26,12 +25,9 @@ def choose_init_mode(mode: str) -> str:
     if mode == "reset_postgres":
         return POSTGRES_TASK_ID
 
-    missing = [key for key in (CDC_RESET_IMAGE_KEY, CDC_ADMIN_BROKER_KEY) if not Variable.get(key, default="").strip()]
-    if missing:
+    if not Variable.get(CDC_ADMIN_BROKER_KEY, default="").strip():
         raise AirflowFailException(
-            "CDC reset is not configured. Set Airflow Variables "
-            + ", ".join(missing)
-            + " using the published CDC reset image and the approved Kafka admin listener."
+            f"CDC reset requires Airflow Variable {CDC_ADMIN_BROKER_KEY} with the approved Kafka admin listener."
         )
     return CDC_TASK_ID
 
