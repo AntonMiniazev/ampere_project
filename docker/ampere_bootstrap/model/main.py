@@ -1,17 +1,22 @@
 """Select the PostgreSQL target and run the v2 bootstrap command.
 
 Use the check action to validate and generate seed data without connecting.
-Replacing an existing source requires interactive confirmation.
+Replacing a source requires confirmation through the prompt or CLI flag. Use the CDC
+reset option to recreate its Kafka topics as part of a homelab reset.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
+from confluent_kafka import KafkaException
 from sqlalchemy import create_engine
 from sqlalchemy.exc import SQLAlchemyError
 from yaml import YAMLError
 
+from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
+from ampere_bootstrap.cdc_reset import NAMESPACE, CdcReset, rebind_publication
 from ampere_bootstrap.config import load_policy
 from ampere_bootstrap.persistence.bootstrap import PostgresBootstrap
 from ampere_bootstrap.seed.catalog import load_catalog
@@ -26,7 +31,10 @@ def main(argv: list[str] | None = None) -> int:
         argv: Command-line arguments, or None to read the process arguments.
 
     Returns:
-        Exit status, with zero for success or a cancelled reset.
+        Zero for success or a cancelled reset, or one for a reported failure.
+
+    Raises:
+        SystemExit: Argument parsing requested help or rejected the command.
     """
     parser = argparse.ArgumentParser(description="Provision the PostgreSQL source for Ampere generator v2.")
     targets = parser.add_mutually_exclusive_group()
@@ -36,7 +44,25 @@ def main(argv: list[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check", action="store_true", help="Validate settings and seed data without connecting")
     action.add_argument("--reset", action="store_true", help="Replace the selected v2 dataset after confirmation")
+    parser.add_argument("--reset-cdc", action="store_true", help="Also reset the Ampere CDC topics")
+    parser.add_argument("--confirm-reset", action="store_true", help="Confirm reset in a noninteractive job")
+    cluster_target = parser.add_mutually_exclusive_group()
+    cluster_target.add_argument("--kube-context", help="Kubernetes context for the CDC reset")
+    cluster_target.add_argument("--in-cluster", action="store_true", help="Use the bootstrap pod's service account")
+    parser.add_argument("--kafka-broker", help="Ampere Kafka bootstrap server")
+    parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client JSON file")
     args = parser.parse_args(argv)
+    cdc_options = (args.kafka_broker, args.kafka_client_config)
+    if args.confirm_reset and not args.reset:
+        parser.error("--confirm-reset requires --reset")
+    if args.reset_cdc:
+        if not args.reset or not all(cdc_options) or not (args.kube_context or args.in_cluster):
+            parser.error("--reset-cdc requires --reset, a Kubernetes target and both Kafka client options")
+        if args.in_cluster and not os.environ.get("KUBERNETES_SERVICE_HOST"):
+            parser.error("--in-cluster requires a Kubernetes pod")
+    else:
+        if any(cdc_options) or args.kube_context or args.in_cluster:
+            parser.error("Kafka and Kubernetes options require --reset-cdc")
 
     try:
         target = (
@@ -60,17 +86,39 @@ def main(argv: list[str] | None = None) -> int:
                 f"It seeds {policy.n_of_init_clients:,} clients and {policy.n_delivery_resource:,} couriers. "
                 "Orders, payments, and tracking history will start empty."
             )
-            try:
-                answer = input("Continue? [y/N] ")
-            except EOFError, KeyboardInterrupt:
-                answer = ""
-            if answer.strip().lower() != "y":
-                print("Reset cancelled.")
-                return 0
+            if args.reset_cdc:
+                print(
+                    "This also stops the Ampere CDC connector and permanently recreates "
+                    "the five data topics and their transaction topic. "
+                    "Keep the generator and all readers paused until the reset finishes. "
+                    "Raw readers require a new epoch and checkpoint."
+                )
+            if not args.confirm_reset:
+                try:
+                    answer = input("Continue? [y/N] ")
+                except EOFError, KeyboardInterrupt:
+                    answer = ""
+                if answer.strip().lower() != "y":
+                    print("Reset cancelled.")
+                    return 0
 
         engine = create_engine(url)
         try:
-            result = PostgresBootstrap(engine).run(target.schema_name, policy, reset=args.reset)
+            bootstrap = PostgresBootstrap(engine)
+            if args.reset_cdc:
+                kafka = KafkaAdmin(*cdc_options, timeout=120)
+                strimzi = StrimziAdmin(args.kube_context, NAMESPACE, timeout=30)
+                try:
+                    cdc = CdcReset(args.kafka_broker, strimzi, kafka)
+                    cdc.preflight(engine, url, target.schema_name)
+                    cdc.stop()
+                    result = bootstrap.run(target.schema_name, policy, reset=True, after_seed=rebind_publication)
+                    cdc.finish(engine)
+                finally:
+                    strimzi.close()
+                print("CDC reset verified. The five data topics are empty and ready for the generator.")
+            else:
+                result = bootstrap.run(target.schema_name, policy, reset=args.reset)
         finally:
             engine.dispose()
     except YAMLError:
@@ -78,6 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (ValueError, OSError) as exc:
         print(f"Ampere bootstrap: {exc}", file=sys.stderr)
+        return 1
+    except KafkaException as exc:
+        error = exc.args[0]
+        print(f"Ampere bootstrap: Kafka reset failed ({error.name()})", file=sys.stderr)
         return 1
     except SQLAlchemyError as exc:
         detail = getattr(getattr(exc, "orig", None), "sqlstate", None)
