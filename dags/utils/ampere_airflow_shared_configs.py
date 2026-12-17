@@ -8,7 +8,9 @@ profiles_path = Path(__file__).with_name("ampere_airflow_secret_profiles.yaml")
 SECRET_CONTRACT = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
 
 BOOTSTRAP_IMAGE = "{{ var.value.ampere_bootstrap_image }}"
-CDC_ADMIN_BROKER_KEY = "ampere_cdc_admin_broker"
+CDC_ADMIN_BROKER = (
+    "{{ var.value.get('ampere_cdc_admin_broker', '') | trim or 'ampere-cdc-kafka-bootstrap.ampere.svc:9093' }}"
+)
 CDC_ADMIN_DIR = "/var/run/ampere-cdc-admin"
 SOURCE_TARGET_ENV = {
     "PGHOST": "{{ var.value.ampere_source_pg_host }}",
@@ -60,7 +62,7 @@ def bootstrap_cdc_pod_config() -> dict:
             "--confirm-reset",
             "--in-cluster",
             "--kafka-broker",
-            "{{ var.value." + CDC_ADMIN_BROKER_KEY + " }}",
+            CDC_ADMIN_BROKER,
             "--kafka-client-config",
             f"{CDC_ADMIN_DIR}/client.json",
         ],
