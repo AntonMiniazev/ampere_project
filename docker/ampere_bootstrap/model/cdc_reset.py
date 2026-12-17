@@ -91,14 +91,15 @@ class CdcReset:
         ):
             raise ValueError("CDC reset target does not match the Ampere source connector")
         kafka = self.strimzi.get("kafkas", CLUSTER)
-        endpoints = {item["bootstrapServers"] for item in kafka["status"]["listeners"]}
-        for listener in kafka["spec"]["listeners"]:
+        status = kafka.get("status", {})
+        endpoints = {item["bootstrapServers"] for item in status.get("listeners", []) if item.get("bootstrapServers")}
+        for listener in kafka.get("spec", {}).get("kafka", {}).get("listeners", []):
             for broker in listener.get("configuration", {}).get("brokers", []):
                 if broker.get("advertisedHost"):
                     endpoints.add(f"{broker['advertisedHost']}:{broker.get('advertisedPort', listener['port'])}")
         if self.broker not in endpoints:
             raise ValueError("Kafka bootstrap server is not a listener on the selected Ampere Kafka resource")
-        expected_cluster_id = kafka["status"].get("clusterId")
+        expected_cluster_id = status.get("clusterId")
         if not expected_cluster_id or self.kafka.metadata().cluster_id != expected_cluster_id:
             raise ValueError("Kafka broker cluster ID does not match the Strimzi resource")
         with engine.connect() as conn:

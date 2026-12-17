@@ -2,9 +2,12 @@
 
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
-from ampere_bootstrap.cdc_reset import CONNECTOR, TOPICS, CdcReset
+import pytest
+from sqlalchemy.engine import URL
+
+from ampere_bootstrap.cdc_reset import CLUSTER, CONNECTOR, PREFIX, SCHEMA, TABLES, TOPICS, CdcReset
 
 
 def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch):
@@ -60,3 +63,53 @@ def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch)
 
     assert events == ["drop slot", "reset offsets", "delete topics", "create topics", "running"]
     assert [call.args[0] for call in kafka.empty_topics.call_args_list] == [TOPICS, TOPICS[:-1]]
+
+
+@pytest.mark.parametrize("broker", ["kafka.ampere.svc:9094", "kafka-api.local:19094"])
+def test_preflight_reads_strimzi_kafka_listener_paths(broker):
+    """Accept both status and advertised addresses from a Strimzi Kafka CR."""
+    connector = {
+        "metadata": {"labels": {"strimzi.io/cluster": f"{CLUSTER}-connect"}},
+        "spec": {
+            "config": {
+                "database.dbname": "ampere_db",
+                "publication.name": PREFIX,
+                "slot.name": PREFIX,
+                "topic.prefix": PREFIX,
+                "publication.autocreate.mode": "disabled",
+                "snapshot.mode": "no_data",
+                "table.include.list": ",".join(rf"{SCHEMA}\.{name}" for name in TABLES),
+            }
+        },
+    }
+    kafka_resource = {
+        "spec": {
+            "kafka": {
+                "listeners": [
+                    {
+                        "port": 19094,
+                        "configuration": {"brokers": [{"advertisedHost": "kafka-api.local", "advertisedPort": 19094}]},
+                    }
+                ]
+            }
+        },
+        "status": {
+            "listeners": [{"bootstrapServers": "kafka.ampere.svc:9094"}],
+            "clusterId": "test-cluster",
+        },
+    }
+    strimzi = Mock()
+    strimzi.get.side_effect = [connector, kafka_resource]
+    kafka = Mock()
+    kafka.metadata.return_value = SimpleNamespace(cluster_id="test-cluster")
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    connection.execute.side_effect = [
+        Mock(**{"scalar_one_or_none.return_value": True}),
+        Mock(**{"tuples.return_value": [(SCHEMA, name) for name in TABLES]}),
+        Mock(**{"one_or_none.return_value": ("ampere_db", "pgoutput")}),
+    ]
+
+    CdcReset(broker, strimzi, kafka).preflight(engine, URL.create("postgresql+psycopg", database="ampere_db"), SCHEMA)
+
+    assert connection.execute.call_count == 3
