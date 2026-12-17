@@ -35,6 +35,18 @@ jobs:
       - name: Run pytest
         run: uv run --no-sync python -m pytest docker/ampere_bootstrap/tests docker/ampere_generator/tests -q --tb=short
 
+      - name: Build and smoke-test the CDC reset image
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          docker build -f docker/ampere_bootstrap/Dockerfile -t ampere-bootstrap:ci .
+          docker build -f docker/ampere_bootstrap/Dockerfile.cdc-reset \
+            --build-arg BOOTSTRAP_IMAGE=ampere-bootstrap:ci -t ampere-bootstrap-cdc-reset:ci .
+          docker run --rm ampere-bootstrap-cdc-reset:ci --help | grep -- --reset-cdc
+          docker run --rm --entrypoint kubectl ampere-bootstrap-cdc-reset:ci version --client
+          docker run --rm --entrypoint /opt/kafka/bin/kafka-get-offsets.sh ampere-bootstrap-cdc-reset:ci --version | grep -F '4.2.0'
+          docker run --rm --entrypoint /opt/kafka/bin/kafka-topics.sh ampere-bootstrap-cdc-reset:ci --version | grep -F '4.2.0'
+
   publish:
     name: Publish ${{ matrix.image }}
     needs: test
@@ -90,3 +102,15 @@ jobs:
           tags: ${{ steps.release.outputs.image }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+      - name: Build and publish the matching CDC reset image
+        if: matrix.image == 'ampere-bootstrap'
+        shell: bash
+        env:
+          BOOTSTRAP_IMAGE: ${{ steps.release.outputs.image }}
+        run: |
+          reset_image="${BOOTSTRAP_IMAGE%/*}/ampere-bootstrap-cdc-reset:${GITHUB_REF_NAME}"
+          docker pull "$BOOTSTRAP_IMAGE"
+          docker build -f docker/ampere_bootstrap/Dockerfile.cdc-reset \
+            --build-arg BOOTSTRAP_IMAGE="$BOOTSTRAP_IMAGE" -t "$reset_image" .
+          docker push "$reset_image"

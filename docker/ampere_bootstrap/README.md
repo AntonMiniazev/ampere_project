@@ -63,17 +63,13 @@ If you do a PostgreSQL-only reset, rebind the publication and establish a fresh
 CDC boundary before using those topics again. After a successful combined reset,
 run the generator separately and use a fresh Raw epoch and checkpoint.
 
-Build the reset image from the matching bootstrap build. In Git Bash from the
-repository root, supply the base image, a kubectl version compatible with the
-cluster, and the published checksums for the Kafka 4.2.0 archive and the Linux
-kubectl binary for the image architecture.
+The Ampere release workflow publishes `ampere-bootstrap-cdc-reset` with the
+same numeric tag as `ampere-bootstrap`. For a local Linux amd64 build, run from
+the repository root in Git Bash with the matching bootstrap image as the base.
 
 ```bash
 docker build -f docker/ampere_bootstrap/Dockerfile.cdc-reset \
   --build-arg BOOTSTRAP_IMAGE="$AMPERE_BOOTSTRAP_IMAGE" \
-  --build-arg KAFKA_SHA512="$AMPERE_KAFKA_SHA512" \
-  --build-arg KUBECTL_VERSION="$AMPERE_KUBECTL_VERSION" \
-  --build-arg KUBECTL_SHA256="$AMPERE_KUBECTL_SHA256" \
   -t ampere-bootstrap-cdc-reset:local .
 ```
 

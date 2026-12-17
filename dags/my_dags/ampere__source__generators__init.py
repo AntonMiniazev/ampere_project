@@ -1,6 +1,7 @@
 from datetime import datetime
 
-from airflow.sdk import DAG, Param, task
+from airflow.exceptions import AirflowFailException
+from airflow.sdk import DAG, Param, Variable, task
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from kubernetes.client import V1ResourceRequirements
 
@@ -9,6 +10,8 @@ from utils.ampere_airflow_shared_configs import (
     pod_secrets,
     pod_image_pull_secrets,
     BOOTSTRAP_IMAGE,
+    CDC_ADMIN_BROKER_KEY,
+    CDC_RESET_IMAGE_KEY,
     SOURCE_TARGET_ENV,
     SOURCE_POD_DEFAULTS,
 )
@@ -20,10 +23,17 @@ CDC_TASK_ID = "run__source__reset_cdc"
 @task.branch(task_id="choose__source__init_mode")
 def choose_init_mode(mode: str) -> str:
     """Select the pod profile for the requested bootstrap mode."""
-    return {
-        "reset_postgres": POSTGRES_TASK_ID,
-        "reset_postgres_and_kafka": CDC_TASK_ID,
-    }[mode]
+    if mode == "reset_postgres":
+        return POSTGRES_TASK_ID
+
+    missing = [key for key in (CDC_RESET_IMAGE_KEY, CDC_ADMIN_BROKER_KEY) if not Variable.get(key, default="").strip()]
+    if missing:
+        raise AirflowFailException(
+            "CDC reset is not configured. Set Airflow Variables "
+            + ", ".join(missing)
+            + " using the published CDC reset image and the approved Kafka admin listener."
+        )
+    return CDC_TASK_ID
 
 
 DAG_ID = "ampere__source__generators__init"
