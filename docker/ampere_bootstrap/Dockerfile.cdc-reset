@@ -1,5 +1,5 @@
 # Supply the regular ampere-bootstrap image built from the same revision.
-ARG BOOTSTRAP_IMAGE
+ARG BOOTSTRAP_IMAGE=ampere-bootstrap:local
 FROM apache/kafka:4.2.0@sha256:9516fb7634bad307d17c33b589fde9023003b0cb761374f500002b980a3149b9 AS kafka
 FROM eclipse-temurin:21-jre-noble@sha256:db4cf61361c5cea7f09b6bbfecfc909f5be488e00f8fb03a17c4426df1e05a25 AS java
 FROM registry.k8s.io/kubectl:v1.36.3@sha256:6e4fce3c83651edb91b74bc67701c5cd263dd8aa3cd4254b1798d6425a5ab789 AS kubectl

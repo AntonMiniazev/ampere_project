@@ -44,7 +44,8 @@ jobs:
             --build-arg BOOTSTRAP_IMAGE=ampere-bootstrap:ci -t ampere-bootstrap-cdc-reset:ci .
           docker run --rm ampere-bootstrap-cdc-reset:ci --help | grep -- --reset-cdc
           docker run --rm --entrypoint kubectl ampere-bootstrap-cdc-reset:ci version --client
-          docker run --rm --entrypoint /opt/kafka/bin/kafka-get-offsets.sh ampere-bootstrap-cdc-reset:ci --help
+          docker run --rm --entrypoint /opt/kafka/bin/kafka-get-offsets.sh ampere-bootstrap-cdc-reset:ci --version | grep -F '4.2.0'
+          docker run --rm --entrypoint /opt/kafka/bin/kafka-topics.sh ampere-bootstrap-cdc-reset:ci --version | grep -F '4.2.0'
 
   publish:
     name: Publish ${{ matrix.image }}
