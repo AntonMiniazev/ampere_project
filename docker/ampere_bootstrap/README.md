@@ -69,25 +69,20 @@ If a step fails, keep the generator and Raw reader paused. Check the connector s
 
 ## Run CDC reset from Airflow
 
-Choose a required `mode` when triggering the manual `ampere__source__generators__init` DAG.
+Pause generation and Raw, then trigger the manual
+`ampere__source__generators__init` DAG. It has one task and requires no run
+parameters. Each run recreates the `ampere_source` tables, reattaches the
+publication, resets the five Kafka data topics and the transaction topic, and
+verifies Debezium is ready. After success, run the generator separately and
+use a fresh Raw epoch and checkpoint.
 
-| Mode | Operation |
-| --- | --- |
-| `reset_postgres` | Recreate the PostgreSQL source and reset generator progress. |
-| `reset_postgres_and_kafka` | Recreate PostgreSQL, reattach the publication, and reset the CDC topics and offsets. |
+Publish a release containing the native clients and point the existing
+`ampere_bootstrap_image` Airflow Variable at that release.
 
-Pause generation and Raw before either reset. For an active CDC source, use the
-combined reset to keep the publication, Kafka topics, and new source aligned.
-If you do a PostgreSQL-only reset, rebind the publication and establish a fresh
-CDC boundary before using those topics again. After a successful combined reset,
-run the generator separately and use a fresh Raw epoch and checkpoint.
-
-Both modes use the regular `ampere-bootstrap` image, built from
-`docker/ampere_bootstrap/Dockerfile`. Publish a release containing the native
-clients and point `ampere_bootstrap_image` at it.
-
-Configure `ampere_cdc_admin_broker` in Airflow for the combined reset. Its pod
-uses the `ampere-bootstrap-cdc-reset` service account and mounts
+The reset defaults to the internal TLS listener at
+`ampere-cdc-kafka-bootstrap.ampere.svc:9093`. Set the optional
+`ampere_cdc_admin_broker` Airflow Variable to use another approved listener.
+The reset pod uses the `ampere-bootstrap-cdc-reset` service account and mounts
 `ampere-bootstrap-cdc-admin` in the `ampere` namespace. Provide `client.json`
 and the TLS files it references under `/var/run/ampere-cdc-admin`. The service
 account needs to read Kafka `ampere-cdc` and read and patch KafkaConnector
