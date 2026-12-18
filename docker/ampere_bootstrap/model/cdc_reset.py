@@ -13,23 +13,32 @@ from sqlalchemy.engine import URL, Connection, Engine
 
 from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
 
-TABLES = (
+FACT_TABLES = (
     "orders",
     "order_product",
     "order_status_history",
     "payments",
     "delivery_tracking",
+)
+
+DIMENSION_TABLES = (
     "products",
     "costing",
     "clients",
     "delivery_resource",
 )
+
+TABLES = FACT_TABLES + DIMENSION_TABLES
 PREFIX = "ampere_source_cdc"
 CONNECTOR = "ampere-source-cdc-pg18"
 CLUSTER = "ampere-cdc"
 NAMESPACE = "ampere"
 SCHEMA = "ampere_source"
-TOPICS = tuple(f"{PREFIX}.{SCHEMA}.{name}" for name in TABLES) + (f"{PREFIX}.transaction",)
+FACT_TOPICS = tuple(f"{PREFIX}.{SCHEMA}.{name}" for name in FACT_TABLES)
+
+DIMENSION_TOPICS = tuple(f"{PREFIX}.{SCHEMA}.{name}" for name in DIMENSION_TABLES)
+
+TOPICS = FACT_TOPICS + DIMENSION_TOPICS + (f"{PREFIX}.transaction",)
 
 
 @dataclass(frozen=True)
@@ -89,7 +98,7 @@ class CdcReset:
             "slot.name": PREFIX,
             "topic.prefix": PREFIX,
             "publication.autocreate.mode": "disabled",
-            "snapshot.mode": "no_data",
+            "snapshot.mode": "initial",
         }
         pattern = {rf"{schema}\.{name}" for name in TABLES}
         if (
@@ -140,7 +149,7 @@ class CdcReset:
             if slot is not None and tuple(slot) != (url.database, "pgoutput"):
                 raise ValueError("The existing replication slot does not match the Ampere CDC contract")
             if publication_owner is not True:
-                raise ValueError("CDC reset requires ownership of the existing five-table publication")
+                raise ValueError("CDC reset requires ownership of the existing nine-table publication")
 
     def _set_state(self, state: str) -> None:
         self.strimzi.patch_connector(CONNECTOR, {"spec": {"state": state}})
@@ -162,16 +171,19 @@ class CdcReset:
         """Recreate the CDC stream after the source reset commits.
 
         Call after stopping Debezium and rebinding its publication. Keep the
-        generator paused until this method verifies the empty table topics
-        and an active replication slot. A failure can leave the reset partly
-        applied because PostgreSQL, Kafka, and Connect commit separately.
+        generator and Raw reader paused until the connector is running, the
+        replication slot is active, dimension topic end offsets match the
+        seeded row counts, and fact topics are empty.
+
+        A failure can leave the reset partly applied because PostgreSQL,
+        Kafka, and Kafka Connect commit separately.
 
         Args:
             engine: Connection factory for the recreated source database.
 
         Raises:
             ValueError: An admin command or readiness check failed.
-            SQLAlchemyError: PostgreSQL rejected a slot operation.
+            SQLAlchemyError: A PostgreSQL operation failed.
         """
         with engine.begin() as conn:
             conn.execute(
@@ -197,11 +209,22 @@ class CdcReset:
         )
         self.kafka.create_topics(TOPICS)
         self._wait("the recreated CDC topics to be empty", lambda: self.kafka.empty_topics(TOPICS))
+        expected_offsets = self._expected_dimension_offsets(engine)
+
         self._set_state("running")
         self._wait("Debezium connector and task to run", self._running)
-        self._wait("Debezium to activate its PostgreSQL slot", lambda: self._slot_active(engine))
-        if not self.kafka.empty_topics(TOPICS[:-1]):
-            raise ValueError("Unexpected records in the recreated CDC topics. Keep the generator paused and inspect.")
+        self._wait(
+            "Debezium to activate its PostgreSQL slot",
+            lambda: self._slot_active(engine),
+        )
+
+        self._wait(
+            "Debezium to publish initial dimension records",
+            lambda: self.kafka.end_offsets(DIMENSION_TOPICS) == expected_offsets,
+        )
+
+        if not self.kafka.empty_topics(FACT_TOPICS):
+            raise ValueError("Unexpected records in the recreated fact topics. Keep the generator paused and inspect.")
 
     def _running(self) -> bool:
         status = self._connector_status()
@@ -223,6 +246,15 @@ class CdcReset:
                 ).scalar_one_or_none()
                 is True
             )
+
+    @staticmethod
+    def _expected_dimension_offsets(engine: Engine) -> dict[str, int]:
+        """Return expected Kafka offsets based on seeded dimension rows."""
+        with engine.connect() as conn:
+            return {
+                f"{PREFIX}.{SCHEMA}.{table}": conn.execute(text(f"SELECT COUNT(*) FROM {SCHEMA}.{table}")).scalar_one()
+                for table in DIMENSION_TABLES
+            }
 
 
 def rebind_publication(conn: Connection, schema: str) -> None:

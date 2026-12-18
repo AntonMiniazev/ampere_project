@@ -164,3 +164,20 @@ class KafkaAdmin:
             result.result().offset == 0
             for result in self._admin.list_offsets(requests, request_timeout=self._timeout).values()
         )
+
+    def end_offsets(self, topics: tuple[str, ...]) -> dict[str, int]:
+        """Return end offsets for single-partition CDC topics."""
+        metadata = self.metadata().topics
+
+        for name in topics:
+            if name not in metadata or set(metadata[name].partitions) != {0}:
+                raise ValueError(f"Invalid CDC topic: {name}")
+
+        requests = {TopicPartition(name, 0): OffsetSpec.latest() for name in topics}
+
+        results = self._admin.list_offsets(
+            requests,
+            request_timeout=self._timeout,
+        )
+
+        return {partition.topic: future.result().offset for partition, future in results.items()}

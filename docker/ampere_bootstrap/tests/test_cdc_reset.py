@@ -7,7 +7,17 @@ from unittest.mock import MagicMock, Mock
 import pytest
 from sqlalchemy.engine import URL
 
-from ampere_bootstrap.cdc_reset import CLUSTER, CONNECTOR, PREFIX, SCHEMA, TABLES, TOPICS, CdcReset
+from ampere_bootstrap.cdc_reset import (
+    CLUSTER,
+    CONNECTOR,
+    DIMENSION_TOPICS,
+    FACT_TOPICS,
+    PREFIX,
+    SCHEMA,
+    TABLES,
+    TOPICS,
+    CdcReset,
+)
 
 
 def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch):
@@ -59,10 +69,25 @@ def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch)
     monkeypatch.setattr(CdcReset, "_running", lambda self: True)
     monkeypatch.setattr(CdcReset, "_slot_active", staticmethod(lambda engine: True))
 
+    expected_offsets = {topic: 100 for topic in DIMENSION_TOPICS}
+
+    monkeypatch.setattr(
+        CdcReset,
+        "_expected_dimension_offsets",
+        staticmethod(lambda engine: expected_offsets),
+    )
+
+    kafka.end_offsets.return_value = expected_offsets
+
     CdcReset("broker", strimzi, kafka).finish(Engine())
 
     assert events == ["drop slot", "reset offsets", "delete topics", "create topics", "running"]
-    assert [call.args[0] for call in kafka.empty_topics.call_args_list] == [TOPICS, TOPICS[:-1]]
+    assert [call.args[0] for call in kafka.empty_topics.call_args_list] == [
+        TOPICS,
+        FACT_TOPICS,
+    ]
+
+    kafka.end_offsets.assert_called_once_with(DIMENSION_TOPICS)
 
 
 @pytest.mark.parametrize("broker", ["kafka.ampere.svc:9094", "kafka-api.local:19094"])
@@ -77,7 +102,7 @@ def test_preflight_reads_strimzi_kafka_listener_paths(broker):
                 "slot.name": PREFIX,
                 "topic.prefix": PREFIX,
                 "publication.autocreate.mode": "disabled",
-                "snapshot.mode": "no_data",
+                "snapshot.mode": "initial",
                 "table.include.list": ",".join(rf"{SCHEMA}\.{name}" for name in TABLES),
             }
         },
