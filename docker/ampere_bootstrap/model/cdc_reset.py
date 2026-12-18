@@ -13,7 +13,19 @@ from sqlalchemy.engine import URL, Connection, Engine
 
 from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
 
-TABLES = ("orders", "order_product", "order_status_history", "payments", "delivery_tracking")
+TABLES = (
+    "orders",
+    "order_product",
+    "order_status_history",
+    "payments",
+    "delivery_tracking",
+    "products",
+    "costing",
+    "clients",
+    "delivery_resource",
+    "assortment",
+    "delivery_costing",
+)
 PREFIX = "ampere_source_cdc"
 CONNECTOR = "ampere-source-cdc-pg18"
 CLUSTER = "ampere-cdc"
