@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 from sqlalchemy.engine import URL
@@ -17,6 +17,7 @@ from ampere_bootstrap.cdc_reset import (
     TABLES,
     TOPICS,
     CdcReset,
+    rebind_publication,
 )
 
 
@@ -138,3 +139,39 @@ def test_preflight_reads_strimzi_kafka_listener_paths(broker):
     CdcReset(broker, strimzi, kafka).preflight(engine, URL.create("postgresql+psycopg", database="ampere_db"), SCHEMA)
 
     assert connection.execute.call_count == 3
+
+
+def test_rebind_publication_restores_cdc_permissions():
+    conn = MagicMock()
+    conn.dialect.identifier_preparer.quote_identifier.side_effect = lambda name: f'"{name}"'
+
+    tables = ", ".join(
+        f'"ampere_source"."{name}"'
+        for name in (
+            "orders",
+            "order_product",
+            "order_status_history",
+            "payments",
+            "delivery_tracking",
+            "products",
+            "costing",
+            "clients",
+            "delivery_resource",
+        )
+    )
+
+    rebind_publication(conn, "ampere_source")
+
+    assert conn.exec_driver_sql.call_args_list == [
+        call(f'GRANT SELECT ON TABLE {tables} TO "ampere_cdc"'),
+        call(f'ALTER PUBLICATION "ampere_source_cdc" SET TABLE {tables}'),
+    ]
+
+
+def test_rebind_publication_rejects_invalid_schema():
+    conn = MagicMock()
+
+    with pytest.raises(ValueError, match="requires the ampere_source schema"):
+        rebind_publication(conn, "public")
+
+    conn.exec_driver_sql.assert_not_called()

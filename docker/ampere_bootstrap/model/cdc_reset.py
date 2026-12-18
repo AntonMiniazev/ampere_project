@@ -258,17 +258,29 @@ class CdcReset:
 
 
 def rebind_publication(conn: Connection, schema: str) -> None:
-    """Attach the publication to the recreated source tables.
+    """Restore CDC table privileges and rebind the publication.
+
+    Grant SELECT privileges on recreated source tables to the CDC role
+    before attaching them to the publication. Both operations run
+    within the source bootstrap transaction.
+
+    Schema-level USAGE privileges must be provisioned separately.
 
     Args:
         conn: Connection inside the source bootstrap transaction.
         schema: Ampere source schema whose new tables to publish.
 
     Raises:
-        SQLAlchemyError: PostgreSQL rejected the publication change.
+        ValueError: The schema is not the expected Ampere source schema.
+        SQLAlchemyError: PostgreSQL rejected a privilege grant or
+            publication change.
     """
     if schema != SCHEMA:
         raise ValueError("CDC publication reset requires the ampere_source schema")
+
     quote = conn.dialect.identifier_preparer.quote_identifier
     names = ", ".join(f"{quote(schema)}.{quote(name)}" for name in TABLES)
+    role = quote("ampere_cdc")
+
+    conn.exec_driver_sql(f"GRANT SELECT ON TABLE {names} TO {role}")
     conn.exec_driver_sql(f"ALTER PUBLICATION {quote(PREFIX)} SET TABLE {names}")
