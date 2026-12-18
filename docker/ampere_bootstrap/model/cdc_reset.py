@@ -23,8 +23,6 @@ TABLES = (
     "costing",
     "clients",
     "delivery_resource",
-    "assortment",
-    "delivery_costing",
 )
 PREFIX = "ampere_source_cdc"
 CONNECTOR = "ampere-source-cdc-pg18"
