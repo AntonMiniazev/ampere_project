@@ -1,0 +1,17 @@
+[project]
+name = "ampere-raw"
+version = "0.1.0"
+requires-python = ">=3.14,<3.15"
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["ampere_raw", "ampere_raw.configs"]
+
+[tool.setuptools.package-dir]
+ampere_raw = "."
+
+[tool.setuptools.package-data]
+"ampere_raw.configs" = ["default.yaml"]

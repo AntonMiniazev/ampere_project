@@ -142,8 +142,19 @@ class CatalogInitTests(unittest.TestCase):
             initialize_catalog.initialize("sc://spark-connect.test:15002")
 
         builder.remote.assert_called_once_with("sc://spark-connect.test:15002")
-        self.assertEqual(create_table.call_count, len(contract.tables))
+        self.assertEqual(create_table.call_count, 59)
+        self.assertNotIn("ampere_raw", {call.args[2].layer for call in create_table.call_args_list})
         session.stop.assert_called_once_with()
+
+    def test_parallel_raw_requires_explicit_selection(self) -> None:
+        with (
+            patch.object(initialize_catalog, "SparkSession"),
+            patch.object(initialize_catalog, "_create_table") as create_table,
+        ):
+            initialize_catalog.initialize("sc://spark-connect.test:15002", layers=("ampere_raw",))
+        self.assertEqual(create_table.call_count, 16)
+        self.assertEqual({call.args[2].layer for call in create_table.call_args_list}, {"ampere_raw"})
+        self.assertEqual(initialize_catalog._catalog_name("ampere_raw"), "iceberg_ampere_raw")
 
 
 if __name__ == "__main__":

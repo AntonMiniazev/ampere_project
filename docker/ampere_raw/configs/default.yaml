@@ -1,0 +1,2 @@
+topic_prefix: ampere_source_cdc
+catch_up_timeout_seconds: 120

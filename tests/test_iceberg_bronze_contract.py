@@ -1,4 +1,4 @@
-"""Validate contract v6 layer resolution and key physical layouts."""
+"""Validate contract v8 layer resolution and key physical layouts."""
 
 from __future__ import annotations
 
@@ -18,12 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class IcebergContractTests(unittest.TestCase):
     def test_resolves_all_tables_profiles_columns_and_layouts(self) -> None:
         contract = load_contract(ROOT / "tools/contracts/ampere_tables.json")
-        self.assertEqual(contract.version, 6)
+        self.assertEqual(contract.version, 8)
         self.assertEqual(
-            {layer: len(contract.layer_tables(layer)) for layer in ("raw", "bronze", "silver", "gold")},
-            {"raw": 16, "bronze": 17, "silver": 17, "gold": 8},
+            {layer: len(contract.layer_tables(layer)) for layer in ("raw", "bronze", "silver", "gold", "ampere_raw")},
+            {"raw": 16, "bronze": 17, "silver": 18, "gold": 8, "ampere_raw": 16},
         )
-        self.assertEqual(contract.layer_inventory["total"], 58)
+        self.assertEqual(contract.layer_inventory["total"], 75)
         orders = contract.table("raw", "orders")
         self.assertEqual(orders.namespace, "raw")
         self.assertEqual(orders.ingestion["kind"], "staged_typed_parquet_manifest")
@@ -54,6 +54,18 @@ class IcebergContractTests(unittest.TestCase):
             contract.table("silver", "fact_order_product").write["target_file_size_bytes"],
             134217728,
         )
+
+    def test_parallel_raw_keeps_source_keys_separate_from_event_identity(self) -> None:
+        contract = load_contract()
+        tables = contract.layer_tables("ampere_raw")
+        self.assertEqual(sum(t.ingestion["kind"] == "wal_cdc" for t in tables), 11)
+        for table in tables:
+            self.assertEqual(table.column_names[-3:], ("_op", "_event_id", "_source_order"))
+            self.assertNotIn("_batch_sequence", table.column_names)
+        costing = contract.table("ampere_raw", "costing")
+        self.assertEqual(costing.ingestion["entity_keys"], ("product_id", "store_id", "valid_from"))
+        self.assertEqual(costing.ingestion["kind"], "wal_cdc")
+        self.assertEqual(contract.table("ampere_raw", "stores").ingestion["kind"], "dictionary_snapshot")
 
     def test_active_partition_spec_reads_gzip_metadata_through_binary_file(self) -> None:
         metadata_uri = (
