@@ -283,4 +283,7 @@ def rebind_publication(conn: Connection, schema: str) -> None:
     role = quote("ampere_cdc")
 
     conn.exec_driver_sql(f"GRANT SELECT ON TABLE {names} TO {role}")
+    for name in TABLES:
+        table = f"{quote(schema)}.{quote(name)}"
+        conn.exec_driver_sql(f"ALTER TABLE {table} REPLICA IDENTITY FULL")
     conn.exec_driver_sql(f"ALTER PUBLICATION {quote(PREFIX)} SET TABLE {names}")
