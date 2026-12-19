@@ -141,29 +141,29 @@ def test_preflight_reads_strimzi_kafka_listener_paths(broker):
     assert connection.execute.call_count == 3
 
 
-def test_rebind_publication_restores_cdc_permissions():
+def test_rebind_publication_restores_cdc_configuration():
     conn = MagicMock()
     conn.dialect.identifier_preparer.quote_identifier.side_effect = lambda name: f'"{name}"'
 
-    tables = ", ".join(
-        f'"ampere_source"."{name}"'
-        for name in (
-            "orders",
-            "order_product",
-            "order_status_history",
-            "payments",
-            "delivery_tracking",
-            "products",
-            "costing",
-            "clients",
-            "delivery_resource",
-        )
+    table_names = (
+        "orders",
+        "order_product",
+        "order_status_history",
+        "payments",
+        "delivery_tracking",
+        "products",
+        "costing",
+        "clients",
+        "delivery_resource",
     )
+
+    tables = ", ".join(f'"ampere_source"."{name}"' for name in table_names)
 
     rebind_publication(conn, "ampere_source")
 
     assert conn.exec_driver_sql.call_args_list == [
         call(f'GRANT SELECT ON TABLE {tables} TO "ampere_cdc"'),
+        *[call(f'ALTER TABLE "ampere_source"."{name}" REPLICA IDENTITY FULL') for name in table_names],
         call(f'ALTER PUBLICATION "ampere_source_cdc" SET TABLE {tables}'),
     ]
 
