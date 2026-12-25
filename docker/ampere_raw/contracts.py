@@ -1,13 +1,13 @@
 """Resolve ampere_raw table specifications and Spark types from the shared contract."""
 
-from dataclasses import dataclass
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 
-from tools.contracts.ampere_contract import AmpereContract, ResolvedTable
-import re
-
 from pyspark.sql import types as T
+
+from tools.contracts.ampere_contract import AmpereContract, ResolvedTable
 
 
 @dataclass(frozen=True, slots=True)

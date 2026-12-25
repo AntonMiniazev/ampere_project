@@ -13,26 +13,20 @@ ENV HOME=/tmp \
     PYTHONPATH=/opt/spark/app
 
 RUN uv venv --python 3.14 /opt/ampere-venv \
-    && uv pip install --no-cache --python "$PYSPARK_PYTHON" pyspark==4.1.0 pyyaml==6.0.4
+    && uv pip install --no-cache --python "$PYSPARK_PYTHON" pyyaml==6.0.4
 
-# Put connectors on both driver and executor classpaths without runtime downloads.
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/spark/spark-sql-kafka-0-10_2.13/4.1.0/spark-sql-kafka-0-10_2.13-4.1.0.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/spark/spark-token-provider-kafka-0-10_2.13/4.1.0/spark-token-provider-kafka-0-10_2.13-4.1.0.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/kafka/kafka-clients/3.9.1/kafka-clients-3.9.1.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/commons/commons-pool2/2.12.1/commons-pool2-2.12.1.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.12.0/iceberg-spark-runtime-4.1_2.13-1.12.0.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/apache/hadoop/hadoop-aws/3.4.2/hadoop-aws-3.4.2.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/software/amazon/awssdk/bundle/2.29.52/bundle-2.29.52.jar /opt/spark/jars/
-ADD --chmod=0644 https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.3/postgresql-42.7.3.jar /opt/spark/jars/
-
+# spark-submit provides PySpark and Py4J. Both roles mount the versioned Ivy cache.
 WORKDIR /opt/spark/app
 COPY tools/__init__.py ./tools/
 COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
+COPY tools/contracts/spark_conformance.py ./tools/contracts/
+COPY docker/spark/connect_client/app/initialize_iceberg_catalog.py ./
+COPY docker/ampere_bootstrap/model/raw_reset.py ./
 COPY docker/ampere_raw/*.py ./ampere_raw/
 COPY docker/ampere_raw/configs/__init__.py docker/ampere_raw/configs/default.yaml ./ampere_raw/configs/
 
 USER 185
-RUN python -B -c "import ampere_raw.main, ampere_raw.contracts, pyspark; \
+RUN PYTHONPATH="$PYTHONPATH:/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip" python -B -c "import raw_reset, initialize_iceberg_catalog, ampere_raw.main, ampere_raw.contracts, pyspark; \
     from ampere_raw.config import load_config; \
     from tools.contracts.ampere_contract import load_contract; \
     assert pyspark.__version__ == '4.1.0'; \

@@ -12,23 +12,8 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL, Connection, Engine
 
 from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin
+from ampere_bootstrap.cdc_tables import DIMENSION_TABLES, FACT_TABLES, TABLES
 
-FACT_TABLES = (
-    "orders",
-    "order_product",
-    "order_status_history",
-    "payments",
-    "delivery_tracking",
-)
-
-DIMENSION_TABLES = (
-    "products",
-    "costing",
-    "clients",
-    "delivery_resource",
-)
-
-TABLES = FACT_TABLES + DIMENSION_TABLES
 PREFIX = "ampere_source_cdc"
 CONNECTOR = "ampere-source-cdc-pg18"
 CLUSTER = "ampere-cdc"

@@ -1,59 +1,22 @@
 # Ampere source to Raw Iceberg
 
-Task 10 design and review guide · 2026-12-18
-
-Build a parallel path from `ampere_db.ampere_source` through PostgreSQL logical decoding, Debezium, Avro on Kafka and a dedicated SparkApplication to Iceberg on MinIO via Lakekeeper. Prove recoverable publication before connecting a separate Bronze reader. Keep the current generator, legacy warehouse, four legacy layer definitions, daily triggers and Bronze through Curie unchanged during development.
-
-**Decision · Option 1.** Spark consumes Kafka, deserializes Avro and writes typed CDC events to Raw Iceberg. No Iceberg Sink. Bohr has deployed Apicurio Registry and configured `ampere-source-cdc-pg18` with Avro converters, retaining the `ampere_source_cdc` topic prefix.
-
-The connector captures nine business tables using `snapshot.mode=initial`, followed by incremental WAL changes. The remaining seven business tables are ingested through PostgreSQL snapshots.
-
-Ampere owns the source model, schema resolution, mapping, validation, publication and downstream contract. Raw preserves typed change history, while Bronze reconstructs business state. Avro registration, initial snapshot delivery and sample deserialization have been verified. Spark-based Avro decoding and end-to-end Raw publication remain to be implemented and validated.
+Run two phases in one SparkApplication. Drain Kafka with Structured Streaming, then read the seven remaining tables through Spark JDBC. Spark owns Kafka offsets, recovery and the checkpoint on MinIO. Use the same application for the first backfill and every incremental run. Keep destructive Raw bootstrap separate.
 
 ```text
-PostgreSQL Source (9 CDC tables)
-        |
-        | Initial snapshot + WAL
-        v
-Debezium + Avro converters
-        |                     |
-        | Binary events       | Schema registration
-        v                     v
-Kafka                  Apicurio Registry
-        |                     |
-        | Bounded reads       | Writer schema resolution
-        v                     v
-Spark Raw Job <---------------+
-        ^
-        | PostgreSQL snapshots (7 tables)
-        |
-        +-- Decode
-        +-- Project
-        +-- Validate
-        +-- Publish
-        |
-        v
-Raw Iceberg (typed change history)
-        |
-        v
-Bronze (state reconstruction)
+ampere_db.ampere_source
+  ├─ 9 tables → Debezium initial snapshot + WAL → Kafka (Avro)
+  │                                                  ↓
+  │            Apicurio writer schemas → Spark AvailableNow ↔ MinIO checkpoint
+  │                                                  ↓
+  │                                     foreachBatch → typed Iceberg MERGE
+  └─ 7 tables → Spark JDBC full table reads → typed Iceberg changes
+                                                       ↓
+                                Lakekeeper / iceberg_ampere_raw.ampere_raw
 ```
 
-## 1. Current implementation status
+Keep this path isolated from the legacy generator, warehouses, checkpoints and daily chain through Curie. Bronze reconstructs state from Raw history. A successful stream drains the Kafka backlog visible at query start. It makes no assertion about PostgreSQL commits still in Debezium or the consistency of multiple Iceberg tables at any single instant.
 
-| Component | Current state | Consequence |
-| --- | --- | --- |
-| PostgreSQL CDC | Nine business tables are included in the `ampere_source_cdc` publication and connector configuration. | Capture the nine configured business topics and transaction metadata. |
-| Bootstrap | Bootstrap v1.2.6 restores CDC table privileges, resets the CDC epoch and starts the connector with `snapshot.mode=initial`. | Use Debezium snapshot events as the initial CDC baseline. |
-| Initial snapshot | Successfully completed for the current source epoch. | Existing dimension rows are available as `op=r` events in Kafka. |
-| Incremental generator | Successfully executed after bootstrap. | Incremental CDC events are available for Raw development and validation. |
-| Apicurio Registry | Deployed with automatic Avro schema registration. | Resolve writer schemas by the global ID embedded in each Kafka record. |
-| Kafbat | Avro deserialization through Apicurio has been verified. | Producer serialization and sample schema resolution work. Spark decoding requires independent validation. |
-| Spark Raw | Bounded Kafka reader and source-derived table specifications are implemented. The current projector is JSON-specific. | Retain the reader and contract abstractions. Replace JSON decoding with native Avro decoding. |
-| Iceberg publication | Not yet implemented in the new Raw package. | Implement and validate recoverable publication before connecting Bronze. |
-| Legacy pipeline | Remains unchanged. | Preserve isolation until the new pipeline passes reconciliation and recovery checks. |
-
-### Source inventory
+## 1. Source inventory
 
 The table below documents grain for review. Generate executable definitions from the source as described in §2. Exclude `datasets` and `batches` from business capture.
 
@@ -84,10 +47,10 @@ Use the bootstrap and generator pattern of packaged defaults, an optional overla
 | --- | --- | --- |
 | Column names, order, precision, nullability and ordered primary keys | `docker/ampere_bootstrap/model/persistence/schema.py::build_schema` | Generate the `ampere_raw` layer in `tools/contracts/ampere_tables.json` v8 with `uv run --frozen python -m tools.contracts.generate_ampere_raw`. Compare it with the live PostgreSQL catalog before accepting an epoch or schema change. |
 | Kafka key, value and transaction writer schemas | Apicurio artifacts registered by the source converters | Resolve by the ID in each record and validate the Debezium envelope and business mapping. Retain the exact writer schemas for replay. |
-| Capture policy | `docker/ampere_raw/configs/default.yaml` and optional environment overlay | `config.py::load_config` rejects unknown fields, missing tables, conflicting settings and unsupported types once at startup. |
-| Credentials, endpoints and run arguments | Existing environment and mounted Secret references, Airflow request or explicit notebook inputs | The entrypoint resolves connections and validates the request. No secrets in defaults, plans or notebook outputs. |
+| Capture policy | The generated `ingestion.kind` for each v8 table | At generation time compare the explicit CDC and snapshot inventories with the bootstrap schema. At runtime load `TableSpec.kind`. YAML supplies the topic prefix and processing limits. |
+| Credentials, endpoints and run arguments | Existing environment and mounted Secret references, Airflow request or explicit notebook inputs | The entrypoint resolves connections and validates the request. No secrets in defaults or notebook outputs. |
 
-Keep the v8 `ampere_raw` layer in the shared contract. The contract generator owns an explicit capture policy covering nine CDC tables and seven PostgreSQL snapshot tables. Do not implicitly assign newly introduced business tables to WAL capture.
+The v8 generator shares the nine CDC table names with bootstrap and explicitly assigns the other seven tables to PostgreSQL snapshots. It rejects unclassified tables, overlaps and stale names. The existing `dictionary_snapshot` kind also covers mutable tables such as `assortment` and `delivery_costing`. Spark loads the generated contract at runtime.
 
 Run the generator with `--check` to detect drift. Package the resolver and contract with Raw. Keep bootstrap out of the Spark runtime.
 
@@ -95,47 +58,72 @@ Use immutable `TableSpec` values for physical keys, business types, ingestion po
 
 Raw stores typed business columns together with `_op`, `_event_id` and `_source_order`. Original Kafka key and value bytes are transient processing inputs and are not part of the persisted business contract.
 
-Registry compatibility controls what producers can register. Ampere separately checks keys, nullability, precision, scale, logical types and field naming against the source and target. Review additive changes before evolving Iceberg. Block unapproved changes, including key or encoding changes. Pin the contract fingerprint, mapping and policy versions alongside the writer schemas in each capture. Preserve mappings for pending plans. No automatic DDL from Kafka.
+Registry compatibility controls what producers can register. Ampere separately checks keys, nullability, precision, scale, logical types and field naming against the source and target. Review additive changes before evolving Iceberg. Block unapproved changes, including key or encoding changes. Keep the deployed contract and mapping compatible with any batch that Spark may retry. No automatic DDL from Kafka.
 
-## 3. Python design and local exploration
+## 3. Native streaming lifecycle
 
-The archived `models.py` duplicated logic through parallel table-specific and generic projections plus independent schema and key lists. Use objects where they own state or dependencies. Keep small Spark column expressions as functions. Avoid a class per table, an abstract reader hierarchy or a second notebook implementation.
+1. The driver loads the v8 contract. Run nine sequential queries, each subscribing to one business topic, using `<topic_prefix>.ampere_source.<table>`. Exclude `.transaction`, `.message`, heartbeats and unrelated topics. Each query captures its own available end when it starts. Reuse one SparkSession and a fixed executor set. Each table has query planning and checkpoint overhead.
+2. Both DAGs pass `--checkpoint s3a://ampere-raw/checkpoints/ampere_raw/tables`. Each query appends its table name. Never copy the former combined checkpoint into this layout. Complete bootstrap before migrating. The `_READY` file in the parent directory marks successful catalog bootstrap and contains no offsets.
+3. With a fresh checkpoint Spark uses `startingOffsets=earliest` and creates its own metadata, offset and commit logs. With an existing checkpoint it resumes its recorded progress, including unfinished work. Keep `failOnDataLoss=true`. Never pass ending offsets, persist a second cursor, reset a consumer group or edit checkpoint files.
+4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. There is no business-date filter, generator dependency, polling loop or manually chosen PostgreSQL WAL fence.
+5. For example, if the next offset is 100 and a partition's available end is 135, Spark drains [100,135) over one or more triggers. The next invocation starts at 135 after success. Positions in different partitions are independent. Gaps and tombstones make offset differences unsuitable as business row counts.
 
-| Proposed unit | Responsibility and explicit inputs |
+### Application configuration
+
+[config.py](config.py) loads the packaged YAML and applies optional overrides one setting at a time. Unknown sections, unknown keys and invalid limits fail at startup. Keep UTC, earliest initial offsets and data-loss detection enabled. The application always uses AvailableNow.
+
+| Module | Responsibility |
 | --- | --- |
-| `config.py`, `contracts.py` | Load immutable `RawConfig` and a registry of `TableSpec` values. No Spark session or network access. |
-| `planning.py` | Adapt the archived `TopicRange` and `CapturePlan` here. Validate bounds against observed topic metadata once and freeze a defensive copy of nested maps. |
-| `connections.py`, `readers.py` | Build a `KafkaReader` with an injected session and connection options. Its read method takes a planned topic range. Adapt the archived bounded reader for replay. |
-| Registry client and Avro decoder | Inject a read-only schema resolver into planning. Accept an offline fixture resolver for notebooks. Build native Spark expressions from verified wire metadata. |
-| `models.py` | A `CdcProjector(spec)` builds a single projection for a supplied DataFrame. It returns typed fields, transient evidence and errors. It neither starts Spark nor performs actions. |
-| `validation.py` | A capture validator checks transaction completeness and affected temporal keys across projected frames. Return a compact report. Keep field checks in the projection and write checks in the publisher. |
-| `writers.py` | An `IcebergPublisher` owns catalog access, pending plans, idempotent table writes and the final publication. |
-| `main.py` | Construct `RawJob(reader, validator, publisher, specs)` once. Load or resume the plan, project, validate and publish. Only the creator closes a session. |
+| `config.py` | Validate Spark, Kafka, Registry, PostgreSQL, Iceberg and streaming settings. Derive the topic prefix from `kafka.topic_prefix` and `postgresql.schema`. |
+| `contracts.py` | Resolve the v8 inventory, keys and business types. |
+| `readers.py` | Construct Kafka, PostgreSQL JDBC and Apicurio clients from injected environment values. Keep bounded sample reads separate from the streaming subscription. |
+| `models.py` | Discover all active topics and key/value writer pairs in one bounded metadata collection per batch. Decode Avro and project Debezium changes. |
+| `writers.py` | Merge CDC events and append observed JDBC changes to Iceberg. |
+| `main.py` | Run the nine streaming queries, then process one JDBC table at a time. |
 
-### Binary Avro to typed columns
+The SparkApplication owns resource placement, Secret references, S3A and Lakekeeper catalog registration. Keep the YAML catalog name aligned with that registration. Supply the generation-specific checkpoint separately. Keep the PostgreSQL fetch size independent of the Kafka limits.
 
-1. Keep Kafka keys and values binary until decoding. The deployed Apicurio converters use global IDs, `Default4ByteIdHandler` and disabled schema ID headers. The expected wire format is a magic byte (`0x00`), followed by a four-byte big-endian global ID and the Avro datum. Verify this framing against actual Kafka records before accepting the decoder implementation. Validate framing independently for each non-null key and value. Route null values around Avro decoding and retain Kafka coordinates for reconciliation.
-2. For each bounded read, collect only distinct schema identifiers and topic/side metadata with a cardinality limit. Resolve each once on the planning client and cache by Registry identity and ID. Verify artifact, references and fingerprint. Save the exact schema bundle or immutable reference for retries. Fail closed on unknown IDs, bad framing, unavailable required schemas or a changed fingerprint. Never substitute the latest schema. Resolve writer schemas together with all required Avro schema references. Construct a self-contained schema suitable for Spark `from_avro`. Cache resolved schemas on the driver and avoid Registry requests from executor-side row processing.
-3. Strip framing with Spark binary expressions. Use Spark SQL `from_avro` with the actual writer schema and fail-fast decoding. For mixed versions, filter by ID before decoding each branch, normalize to the same typed projection and union by name. Handle key and value versions independently. Apply the same discipline to the transaction topic. Check Avro unions, precise decimals, epoch-day dates, timestamp units and timezone-free semantics against source examples. Avoid double conversion when Spark already returns the target type.
-4. Replace the JSON-specific parsing in `models.py`. Reuse field checks and the projector interface where useful. Compare complete keys with after images, preserve delete keys, distinguish tombstones and retain transaction evidence until §5 passes. Write only the v8 target projection.
+### Batch sizing
 
-**Exploration.** On Windows DEV with VS Code and uv, adapt `spark_model_check.ipynb` to use sanitized framed tracking fixtures and a local schema bundle without services. Include two writer versions and an invalid ID. In `spark_validation.ipynb`, reuse the same logic with Spark Connect on a small verified Avro range. The earlier tracking offset 132371 belongs to JSON. Keep checks together at the end of each guide. Live checks stay read-only unless authorized.
+Use [packaged defaults](configs/default.yaml) and overlay only tuning values via `--config`. The SparkApplication mounts a ConfigMap key named `stream.yaml`. A value of `{}` uses the packaged settings. For example, this overlay changes only the Kafka limits.
 
-**Cost model.** Use Spark expressions without Python row loops, UDFs, JSON round trips, per-record HTTP or collecting business rows. Inspect the physical plan and measure schema discovery, decoding and repeated scans. Persist reused projections only if justified and release after writing. Compare equivalent JSON and Avro samples before claiming savings.
+```yaml
+kafka:
+  max_offsets_per_trigger: 20000
+  max_records_per_partition: 5000
+```
 
-## 4. Raw contract and execution model
+Trigger `ampere__raw__source_to_iceberg__backfill` after historical generation and `ampere__raw__source_to_iceberg__daily` after daily generation. Both are manual and reuse the same checkpoints. The backfill profile uses the `backfill` section for both Kafka limits. Daily uses the `kafka` section. The profile changes throughput only. Neither profile filters by date or resets data.
+
+| YAML setting | Initial value | Scope |
+| --- | ---: | --- |
+| `kafka.max_offsets_per_trigger` | 50,000 | Kafka `maxOffsetsPerTrigger` across the entire query, distributed among active topic partitions |
+| `kafka.max_records_per_partition` | 5,000 | Kafka `maxRecordsPerPartition` splits a large Kafka partition into smaller Spark input tasks |
+| backfill.max_offsets_per_trigger | 25,000 | Per backfill query |
+| backfill.max_records_per_partition | 5,000 | Per backfill input task |
+| `registry.max_schema_ids` | 64 | Upper bound on distinct Avro key and value IDs per micro-batch |
+
+These are initial tuning values. Kafka allocates offsets proportionally with rounding. Neither setting limits bytes, decoded size, Iceberg target scans or shuffle memory. For memory pressure within one task, reduce records per partition. For large cached batches, reduce offsets per trigger. Inspect executor peak memory, spill, driver memory, processing time, file growth and Kafka lag on representative backfills. Smaller triggers increase merge frequency. Keep enough retention to finish and recover.
+
+## 4. Typed writes and recovery
 
 ### D1. Ordered changes, including deletes
 
-Bronze reconstructs state. Preserve each distinct change in Raw, including intermediate assignment, pickup and delivery updates to one order. Use source columns plus the three v8 event fields. Their storage type is string. Choose a canonical sortable encoding for `_source_order` and check that lexical ordering matches source order before writes. Require evidence for the encoding before committing the schema.
+Read the binary Kafka key and value. Apicurio uses a magic byte and a four-byte big-endian global ID. Resolve each observed writer ID via the Registry v3 API with references dereferenced. Cache schemas on the driver and preserve Registry history across retries. Spark SQL `from_avro` decodes each writer pair in fail-fast mode. Union compatible typed branches by name. Fail on malformed frames, unavailable schemas or incompatible business fields.
 
-| Field | Purpose |
+Use Debezium `decimal.handling.mode=precise` and `time.precision.mode=connect`. Preserve native dates and decimals. In a UTC Spark session convert Avro timestamp-millis to `TIMESTAMP_NTZ` for timestamp-without-zone fields. Keep the Kafka key for deletes even if the before image is missing. An invalid business record fails its batch. A valid tombstone produces no additional change.
+
+| v8 column | CDC meaning |
 | --- | --- |
-| `_op` | Distinguish baseline reads, inserts, updates and deletes. A delete retains the full physical key. Non-key fields may be null. |
-| `_event_id` | Identify the same logical event across retries and redelivery at a different Kafka offset. See §5. |
-| `_source_order` | Order events for the same key within and across commits. Verify a sortable commit position and intra-transaction ordinal, with baseline rows preceding live changes. Never sort by business date or arbitrary event ID. |
+| `_op` | Debezium `r`, `c`, `u`, `d`. Use the after image for reads, creates and updates. |
+| `_event_id` | Within one table and source generation, use operation and physical key plus source LSN, transaction ID and total order for live events. An initial read uses the physical key and `r`. Keep transaction metadata enabled. |
+| `_source_order` | First observed Kafka offset padded to 20 digits for lexical ordering per physical key. Require stable key serialization, partition count and routing for the generation. Never compare offsets across partitions. |
 
-Insert unseen events only. Reject identity conflicts and ambiguous ordering. Bronze applies the latest event per physical key before filtering deletes. Keep an ordering guard for deleted keys so a replay cannot resurrect them. Isolate epochs and rebuild state on a new baseline. Keep run IDs, mapping versions, offsets, transaction counts and Iceberg references in control tables. Drop schema IDs, wire bytes and validation flags before writing.
+Use `foreachBatch` because the writer schema can vary by record. Persist the input while discovering schemas and merging one table. Release it in a finally block. Collect only topic names and bounded schema metadata on the driver. Keep business data distributed.
+
+Spark can invoke a batch again after failure. Keep the first offset for each event ID in the batch. Use an insert-only Iceberg `MERGE` on that ID. If orders committed before payments failed, a retry skips existing orders and inserts missing payments. Let the exception reach Spark so it can retry from the checkpoint on restart. Never collapse distinct changes by business key. Validate stable source IDs under connector redelivery before rollout.
+
+Each Iceberg commit is visible separately. A large generator transaction can span many micro-batches, tables or runs. Waiting for Debezium END inside a batch could permanently block progress. Use the local transaction audit only over a complete diagnostic window. It runs outside the image. If downstream needs a transaction-consistent view, require a separate completeness check before exposing that view. A checkpoint alone cannot provide cross-table atomicity.
 
 ### D2. Nine CDC tables and seven PostgreSQL snapshots
 
@@ -148,138 +136,76 @@ Insert unseen events only. Reject identity conflicts and ambiguous ordering. Bro
 
 The nine CDC tables are captured through the existing PostgreSQL publication and Debezium connector with `snapshot.mode=initial`. No separate JDBC baseline is required for these tables.
 
-The seven non-CDC tables are ingested through consistent PostgreSQL snapshots. Record their observation time separately from the CDC boundary. Do not represent independently observed snapshots as an atomic WAL-aligned source state without additional consistency evidence.
+### D3. Seven independent Spark JDBC observations
 
-Validate complete reads and unique physical keys before comparing snapshots against the last published state. Emit baseline rows once, followed by observed inserts, changed values and key-only removals. Reuse unchanged Iceberg snapshots.
+After `awaitTermination()` succeeds, read the `dictionary_snapshot` tables sequentially, even when Kafka was quiet. Each SELECT sees an independent PostgreSQL snapshot. Concurrent commits can become visible between tables. The driver records each observation's start time separately from Kafka progress.
 
-A failed or incomplete read must never imply deletion. Confirm unexpected empty snapshots before accepting mass removals.
+1. Use the mounted PostgreSQL driver and `spark.read.format("jdbc")`. Set `postgresql.num_partitions` to 1 for one data query per table. Tune `postgresql.fetch_size` to control fetching within that query. Its default of 10,000 rows allows larger tables to be read in full.
+2. Project contract columns in order. Widen PostgreSQL SMALLINT to INT and retain native decimals. Materialize the cached DataFrame while checking unique, non-null physical keys. Stop on read errors, schema mismatches or an empty observation of a populated table. Investigate legitimate full removals separately.
+3. Recover the latest Iceberg row per physical key by descending `_source_order`. Exclude deletes only after ranking. Emit baseline reads for an empty history. Otherwise compare full row images with a null-safe full join and emit only inserts, changes and key-only removals. An initially empty table has no history until its first populated observation.
+4. Use the UTC observation start time with fixed microsecond precision as `_source_order` and include it with the complete key in `_event_id`. Reject a clock value that fails to advance past the latest stored observation. Append one batch to Iceberg per changed table. Skip unchanged tables and release cached frames before the next read.
+5. Serialize runs. A failure leaves earlier table commits and the Kafka checkpoint in place. On retry compare fresh observations with the latest committed state. Unchanged rows produce no duplicates. No separate Parquet export, manifest or JDBC checkpoint is required.
+
+The SparkApplication supplies the driver with `PGHOST`, `PGPORT`, `PGDATABASE` for `ampere_db` and the existing `pguser` and `pgpass` Secret references. Both driver and executor pods need PostgreSQL connectivity.
 
 Snapshot history represents differences between observations and does not guarantee preservation of intermediate changes. Promote a table to CDC if complete mutation history becomes a business requirement.
 
 Keep Registry history through bootstrap resets. Treat every destructive source bootstrap and Kafka topic recreation as a new source epoch. Never combine events from different epochs without an explicit reconciliation procedure.
 
-### D3. One independent SparkApplication per Raw run
+## 5. Separate Raw bootstrap and recovery
 
-Debezium streams committed PostgreSQL changes into Kafka. Each Raw invocation catches up from the last accepted publication, regardless of how many times the generator ran or which process wrote the changes. Raw needs no generator success signal, request ID, date range or ledger lookup. Omit the archived `CapturePlan.generator_run_id` requirement. Use a Raw capture ID for retries.
-
-```text
-Raw invocation → resume pending plan or load last published offsets
-→ establish a complete transaction boundary and observe dictionaries
-→ read bounded Kafka ranges → resolve writer schemas → decode → validate → write changed Iceberg tables
-→ publish snapshot references and next offsets → exit
-```
-
-| Since the previous publication | Expected outcome |
+| Situation | Action |
 | --- | --- |
-| Several source commits, including updates to older orders | Preserve each distinct change in order. Never filter by business date or collapse intermediate updates. |
-| No new CDC rows but a dictionary changed | Publish the verified dictionary differences. |
-| No business changes | Record a successful no-op after verifying catch-up. Reuse table references and advance only verified control positions. |
-| Writes continue during capture | Freeze a finite complete boundary. Leave later transactions for the next run. |
-| Missing history, ambiguous delivery or incomplete transaction | Stop without advancing published offsets. Report the affected boundary and retry or recover under §5. |
+| First load or explicitly approved rebuild | Stop all Raw writers. Verify dedicated warehouse, owned prefixes, source generation, retained initial snapshot and subsequent history, and available writer schemas **before deleting anything**. |
+| Raw bootstrap | The manual bootstrap clears the dedicated Raw layer, including its checkpoint and snapshot observations. Drop or purge owned Iceberg objects through the catalog, verify cleanup of owned storage, and recreate empty contract tables. Never empty a shared bucket or remove files behind live catalog entries. |
+| After bootstrap | Run the same CDC application with an empty generation-specific checkpoint location. Spark reads retained Debezium initial reads and subsequent changes in limited batches. Let the same application establish the seven JDBC baselines. Verify baseline coverage against the selected source generation. |
+| Ordinary retry, including failed first backfill | Keep both data and checkpoint. Restart the same query. Never repeat destructive bootstrap as a retry. |
+| Expired offsets, unexpected missing checkpoint, topic recreation, routing change or mismatched restore | Stop ordinary scheduling. Verify coordinated recovery of data and checkpoint or explicitly rebuild from a complete source. Never silently skip to latest. |
 
-For example, two separate commits may assign and then update tracking for order 42 between Raw runs. One run captures both changes. A second run with no further changes writes no duplicate rows. A later correction to order 42 is still eligible.
+In `ampere__source__generators__init`, select `ampere_raw` for Raw only or `source_and_ampere_raw` for PostgreSQL and CDC followed by Raw. Raw reset purges the contract tables via Lakekeeper and removes only `s3a://ampere-raw/checkpoints/ampere_raw/`, including the old test checkpoint. It validates all tables before marking them ready. Catalog purge can complete asynchronously. Keep generators and loads paused across the entire operation, including retries. The Airflow pool locks individual tasks, not the interval between them. A source bootstrap that recreates topics requires a fresh Raw generation even if topic names and offsets look identical. Spark cannot infer that history was removed before its first read. Earliest means earliest **retained**. If history is missing, use an approved backup or regenerate the homelab source. A new initial snapshot cannot reconstruct lost intermediate changes.
 
-## 5. Boundaries, replay and publication
+## 6. Runtime and placement
 
-### Establish the baseline
+Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.0 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. Both the load and bootstrap manifests mount the dedicated directory `ampere-raw/spark-4.1.0-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache.sha256](ivy-cache.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and point `ampere_raw_image` and `ampere_bootstrap_image` at the released images. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
 
-1. Establish a new Raw epoch corresponding to the current source bootstrap and Kafka topic generation. Record the source identity, topic IDs, partition inventory, verified initial offsets, Registry identity, wire format and contract fingerprint.
+The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py) renders [journal_to_raw_template.yaml](../../dags/sparkapplications/journal_to_raw_template.yaml) with [node 4 only](../../dags/utils/ampere_dag_config.py) and at most two executors. The load driver requires node3 and both executors require node4. Disable dynamic allocation. Bootstrap runs separately on node4 with one small executor.
 
-2. Consume the initial Debezium snapshot produced by `snapshot.mode=initial`. Baseline rows are represented by `op=r` events. Do not perform an additional PostgreSQL JDBC seed for CDC tables.
+| Role | Count | Cores / CPU request | JVM memory + overhead |
+| --- | ---: | --- | --- |
+| Driver | 1 | 1 / 400m | 2048m + 512m |
+| Executor | 2 | 1 / 700m each | 3072m + 768m each |
 
-3. Verify snapshot completion and reconcile baseline coverage against bootstrap evidence. Validate unique physical keys within the accepted baseline and confirm that the required initial Kafka ranges remain available. Do not infer baseline completeness solely from current topic offsets.
+Reserve 2,560 MiB and 400m on node3 and 7,680 MiB and 1,400m on node4. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
 
-4. Process subsequent `c`, `u` and `d` events in source order. Initial snapshot events must precede incremental changes for the corresponding physical keys. Validate snapshot events separately from transactional CDC events because snapshot reads do not necessarily contain transaction metadata.
-
-5. Establish the initial PostgreSQL observations for the seven non-CDC tables independently. Record their observation time and publish their baseline rows using the same Raw event contract.
-
-6. Publish the initial Raw state only after validating baseline coverage and the complete transaction boundary of any included incremental changes. Record the accepted Iceberg snapshot references and next Kafka offsets.
-
-7. On missing initial history, expired Kafka offsets, unexpected topic recreation or an invalidated source epoch, stop without advancing published offsets. Coordinate an explicit recovery procedure. Never reset the source or connector automatically.
-
-The initial snapshot establishes source state at the beginning of the captured history. It does not reconstruct mutations that occurred before that snapshot.
-
-### Prove each capture
-
-- Establish a finite source WAL target for this Raw run. Verify connector delivery through that target before accepting a quiet result. Choose a complete transaction boundary covering the target and derive consistent per-partition ends, including transaction metadata. Never advance past an excluded record. Prove this under concurrent writes, lag and zero business writes before automation. An empty poll, heartbeat or elapsed delay alone is insufficient.
-- Track each data partition and the transaction topic. For partition 0, `[100,105)` starts at 100 and resumes at 105. Gaps can occur. Never infer event counts by subtraction or compare offsets across partitions. Require stable key partitioning and fail on lost history, recreated topics or unexpected partitions.
-- Reconcile complete transactions against END counts per collection and total before publication. Row and END IDs can have different WAL suffixes for the same PostgreSQL transaction number (work log 463). Match within one source, epoch and unambiguous transaction window. Account separately for recognized logical messages. Hold incomplete transactions and reject ambiguous matches. Never publish half a commit. On incomplete delivery, hold publication and re-establish a complete boundary before freezing a new plan.
-- Decode `r/c/u` from the after image and `d` from the Kafka key with any available before fields. Count a null Kafka value as a tombstone only. Reject unexpected truncation, unknown operations or invalid keys. Check baseline reads separately from transactional records.
-- Distinguish physical retries by epoch, topic ID, partition and offset from connector redelivery at a different offset. Verify a stable source identity using transaction, WAL position, order within transaction, table, operation and key against replay samples. Reject conflicting payloads. Keep deduplication evidence across runs and prevent stale retries from reversing newer changes.
-- Validate initial snapshot events independently of transactional END counts. Snapshot events must not be rejected solely because transaction metadata is absent.
-- Accept `before=null` for valid update events. PostgreSQL `REPLICA IDENTITY DEFAULT` does not guarantee a complete previous row image.
-- Use the Kafka key as the authoritative physical key for delete events. Do not require a complete before image.
-- Retain Kafka coordinates and resolved writer schema IDs as transient validation evidence until publication succeeds.
-- Preserve every distinct business mutation. Do not collapse multiple updates to the same physical key within a capture.
-- Do not require the generator to finish before Raw starts. Capture completeness is determined by the accepted source and Kafka boundaries.
-
-### Publish and recover
-
-Use isolated `raw_control.capture_plans` and `raw_control.publications`. Persist an immutable plan with predecessor, epoch, source boundary, versions, input references and ranges before business writes. Serialize writers. Reuse the plan on retry. Never silently substitute a newer input.
-
-Each Iceberg table commits separately. Record each table's exact snapshot ID or an explicit empty result. Reuse the previous reference for unchanged tables. Verify uncertain writes before retrying. Commit one publication last with all table references, counts and next offsets, rejecting a stale predecessor. Readers resolve one completed publication and use its pinned snapshots. Reading current table heads can expose a partial run. On lost acknowledgment check for the existing publication first. A verified quiet run can advance progress without creating data files.
-
-Retain referenced snapshots and inputs through downstream consumption and recovery. Back up Registry ID mappings, writer schemas, Iceberg data, metadata, control state and matching resume positions separately after the load works. Restore into an isolated warehouse and replay from the saved boundary. Check for missing and duplicate changes. Size Kafka retention for backup age, outage, restore and catch-up. A slot failure, expired input or unknown epoch blocks progress. Preserve existing data and coordinate recovery with Bohr.
-
-## 6. Deployment and operations
-
-Use a dedicated SparkApplication image and template with `SafeSparkKubernetesOperator`. Keep the existing Spark ETL image intact. The current Raw Dockerfile targets Spark 4.1.0 and Scala 2.13 and does not explicitly install Spark Avro. Verify and supply the matching `org.apache.spark:spark-avro_2.13:4.1.0` module for local Spark and the application image. Bohr verifies the corresponding Spark Connect server module. Verify read-only Registry access from each planning client, including Windows DEV and the cluster driver. Check the chosen Spark, Scala, Kafka SQL connector, Iceberg runtime and Python versions together on both driver and executors. Verify Kafka, catalog and object storage access and any baseline PostgreSQL access independently. A successful Spark Connect notebook covers only its own server.
-
-Connection references to verify before use
-
-- Kafka `ampere-cdc`, Connect `ampere-cdc-connect`, endpoint `ampere-cdc-kafka-bootstrap.ampere.svc:9094`, mutual TLS Secrets `ampere-source-spark` and `ampere-cdc-cluster-ca-cert` mounted read-only. Use unique read groups under `ampere-source-spark-`.
-- Debezium connector `ampere-source-cdc-pg18` is configured for Avro serialization and `snapshot.mode=initial`. Retain the slot, publication and topic prefix `ampere_source_cdc`. Consume the nine configured business topics and `ampere_source_cdc.transaction`.
-- Apicurio Registry endpoint: `https://apicurio-registry.ampere.svc:8443/apis/registry/v3`. Use read-only Registry credentials and trusted CA material supplied through mounted Kubernetes resources. Verify access from the Raw Spark driver independently of Kafka Connect and Kafbat.
-- Resolve schemas on the Spark driver. Executors receive the resolved schema definitions required for native Avro decoding and do not require direct Registry access.
-- PostgreSQL JDBC access is required for the seven snapshot tables and source reconciliation, not for seeding CDC tables.
-- Verify a dedicated Lakekeeper warehouse and non-overlapping MinIO location before writing. Treat `s3://ampere-raw/` as a candidate only. Verify ownership, ACLs and catalog `iceberg_ampere_raw` and namespaces `ampere_raw` and `raw_control`. Never reuse legacy transfer state, offsets, checkpoints or storage paths.
-
-Keep validation manual. Allow independent Raw invocations with one active publisher. Resume pending work before planning fresh ranges. No automatic Bronze trigger. Monitor slot lag and disk independently from Kafka retention and consumer lag. Report run ID, epoch, offsets, operation counts, rejected rows, duplicates, timings and Iceberg references without payloads. Pause new publication on failure and retain the last accepted boundary. Continue monitoring retention while paused.
+- Kafka uses `ampere-cdc-kafka-bootstrap.ampere.svc:9094`, mTLS and group prefix `ampere-source-spark-`. Mount a projected volume on both roles. Use `ca.crt` from `ampere-cdc-cluster-ca-cert` for broker trust and `user.p12` with `user.password` from `ampere-source-spark` for client authentication. The driver reads the password from the mounted file. Label both driver and executor pods `ampere.io/cdc-reader: spark` so the Kafka and Registry NetworkPolicies allow traffic from the Raw application. Local Spark Connect checks can still use the existing combined PEM.
+- Read Apicurio on the driver via `https://apicurio-registry.ampere.svc:8443/apis/registry/v3` with trusted CA and reader credentials. Windows exploration uses `https://apicurio.local/apis/registry/v3` and the ignored root environment file. Keep credentials in approved Secret references.
+- Supply Lakekeeper REST and OAuth settings, a dedicated warehouse, and MinIO S3A endpoint and credentials with access to both the new tables and checkpoint prefix. Checkpoint access is independent of catalog access. Verify read, list, write, rename and delete behavior in isolated storage.
+- Use the packaged contract and the independently initialized `iceberg_ampere_raw.ampere_raw` namespace. Never use the legacy Raw warehouse as a fallback.
 
 ### 6.1 Performance comparison
 
-Compare representative legacy and v2 workloads by orders, lines, updates, elapsed time, WAL bytes, full-page images, checkpoints, container writes, net growth, peak retained WAL and recovery time. Normalize MiB per 1,000 orders and account for concurrent work. Measure Spark CPU, parse time, shuffle, bytes read/written, file counts and node4 headroom. Compare equivalent source boundaries, including retries. Defer final WAL sizing until representative evidence exists. Escalate disk or retention risks immediately.
+Compare representative legacy and v2 workloads by orders, lines, updates, elapsed time, WAL bytes, full-page images, checkpoints, container writes, net growth, peak retained WAL and recovery time. Normalize MiB per 1,000 orders and account for concurrent work. Measure Spark CPU, parse time, shuffle, bytes read/written, file counts and node 3 and node 4 headroom. Compare equivalent source boundaries, including retries. Defer final WAL sizing until representative evidence exists. Escalate disk or retention risks immediately.
 
 ## 7. Bronze integration and switch
 
-Implement a separate reader only after approval. Checkpoint accepted Raw publications independently. Replace legacy batch filters, transfer acknowledgments and sequence guards. Do not generate synthetic `_batch_id`, `_batch_sequence`, `_source_row_id` or `_change_id` in new Raw. Preserve the legacy layer definitions and jobs.
+Implement a separate reader only after approval. Track Bronze progress independently against Iceberg snapshots. Define how to handle transactions split across tables before consuming Raw. Preserve the legacy layer definitions and jobs.
 
 Project tracking pickup and delivery from their non-null timestamps into the expected status events (1 pick up, 2 delivery). Deduplicate repeated milestones and handle timestamp corrections and removals. Check status joins, product lineage, delivery type, snapshot dates and point-in-time cost joins. Verify business schemas, grain and totals. Compare incremental Bronze with a full rebuild from the same v2 boundary. Independent generators may produce different orders.
 
-Run a shadow Bronze through Gold comparison and verify Curie refresh compatibility in isolation. Record the final old checkpoint and the new accepted publication. Require a separately approved switch with one downstream trigger owner. On rollback disable the new trigger, return to the preserved legacy chain and reconcile intervening dates before resuming. A successful Raw run alone never authorizes cutover.
+Run a shadow Bronze through Gold comparison and verify Curie refresh compatibility in isolation. Record the final old checkpoint and the new Iceberg snapshot set. Require a separately approved switch with one downstream trigger owner. On rollback disable the new trigger, return to the preserved legacy chain and reconcile intervening dates before resuming. A successful Raw run alone never authorizes cutover.
 
 ## 8. Review invariants
 
-- **R1 Isolation.** Independent storage, credentials by reference, checkpoints and trigger ownership.
-- **R2 Fidelity.** Cover all 16 business tables with complete physical keys, source types and justified metadata only.
-- **R3 Completeness.** Prove baseline, transaction boundaries, late updates, deletes and SCD2 corrections.
-- **R4 Recovery.** Partial commits and acknowledgment loss yield one accepted result. Missing history blocks publication.
-- **R5 Compatibility.** Demonstrate incremental and rebuilt Bronze equivalence and downstream compatibility before switching.
-- **R6 Operability.** Demonstrate offline exploration, live reconciliation, replay, restore and actionable lag reporting.
+- Verify the first run spans multiple triggers and loads every retained event. A second run with no new messages adds no changes. A later run reads only new offsets.
+- Interrupt a disposable backfill after one table commits. Restart with the same checkpoint and confirm stable event IDs, ordered updates, delete keys and no duplicate rows.
+- Test source recreation and expired history only in disposable storage. Verify bootstrap isolation and the scheduler's recovery procedure.
+- Verify independent PostgreSQL snapshot completeness. Check node placement and peak memory during the largest expected backfill.
 
-Review actual changes by severity with milestone, invariant, file and line, consequence, smallest correction and one useful verification. Distinguish notebook examples, deployed evidence and end-to-end success.
+## 9. Technical references
 
-## 9. Task 10 roadmap
+- [Spark JDBC](https://spark.apache.org/docs/4.1.0/sql-data-sources-jdbc.html) describes the input options.
 
-| Milestone | Deliverable | Exit evidence |
-| --- | --- | --- |
-| M0 | CDC infrastructure and Avro readiness | Nine CDC tables, initial snapshot, incremental generator and sample Avro deserialization verified. |
-| M1 | Typed configuration and source-derived specs | Contract reflects nine CDC tables and seven PostgreSQL snapshot tables. |
-| M2 | Binary Kafka reader | Bounded reads return actual Avro keys, values and Kafka coordinates without JSON conversion. |
-| M3.1 | Wire framing and Registry resolution | Global IDs extracted from actual Kafka records. Writer schemas and references resolved and cached. |
-| M3.2 | Native Avro decoder | Spark `from_avro` decodes actual writer schemas, including mixed versions and logical types. |
-| M3.3 | Typed CDC projection | Initial reads, inserts, updates, deletes and tombstones handled correctly using shared table specifications. |
-| M3.4 | Capture planning and completeness | Frozen ranges, source epoch validation, baseline coverage and complete transaction boundaries verified. |
-| M3.5 | PostgreSQL snapshot ingestion | Seven snapshot tables reconciled, including observed updates and removals. |
-| M4 | Idempotent Iceberg publication | Retry after a partial write produces one accepted publication. Restore and replay verified. |
-| M5 | Packaging and orchestration | Independent SparkApplication and Airflow execution with restart and lag handling demonstrated. |
-| M6 | Readiness review | Performance comparison, reconciliation and separate Bronze migration proposal with rollback. |
-
-## 10. Technical references
-
-- [Debezium Avro converters](https://debezium.io/documentation/reference/configuration/avro.html) and [Apicurio serialization](https://www.apicur.io/registry/docs/apicurio-registry/3.0.x/getting-started/assembly-configuring-kafka-client-serdes.html) describe registration and configurable ID encoding.
-- [Spark Avro](https://spark.apache.org/docs/4.1.0/sql-data-sources-avro.html) covers the module and schema argument for binary decoding.
-
-- [Spark Kafka integration](https://spark.apache.org/docs/4.1.0/streaming/structured-streaming-kafka-integration.html) covers binary records, explicit offsets and client packaging.
-- [Iceberg Spark queries](https://iceberg.apache.org/docs/latest/spark-queries/) covers reading a pinned snapshot.
-- [Debezium PostgreSQL connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html) covers logical decoding, snapshots and transaction metadata. Verify deployed versions before implementation.
+- [Spark Structured Streaming](https://spark.apache.org/docs/4.1.0/streaming/apis-on-dataframes-and-datasets.html) covers AvailableNow, checkpoint recovery and foreachBatch semantics.
+- [Spark Kafka integration](https://spark.apache.org/docs/4.1.0/streaming/structured-streaming-kafka-integration.html) covers starting offsets, data loss and input rate limits.
+- [Iceberg Spark writes](https://iceberg.apache.org/docs/latest/spark-writes/) covers MERGE and the Spark extensions.
+- [Spark Avro](https://spark.apache.org/docs/4.1.0/sql-data-sources-avro.html) and the [Debezium PostgreSQL connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html) describe the wire and source semantics.

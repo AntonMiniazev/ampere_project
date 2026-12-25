@@ -6865,7 +6865,7 @@
               }
             },
             "ingestion": {
-              "kind": "wal_cdc",
+              "kind": "dictionary_snapshot",
               "source_schema": "ampere_source",
               "source_table": "assortment",
               "entity_keys": [
@@ -7052,7 +7052,7 @@
               }
             },
             "ingestion": {
-              "kind": "wal_cdc",
+              "kind": "dictionary_snapshot",
               "source_schema": "ampere_source",
               "source_table": "delivery_costing",
               "entity_keys": [

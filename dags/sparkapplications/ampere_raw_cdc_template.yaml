@@ -1,0 +1,141 @@
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: ampere-raw-cdc-{{ raw.run_suffix }}
+  namespace: "{{ raw.namespace }}"
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "4.1.0"
+  image: "{{ var.value.ampere_raw_image }}"
+  imagePullSecrets: [ghcr-pull]
+  mainApplicationFile: local:///opt/spark/app/ampere_raw/main.py
+  arguments:
+    - --profile
+    - "{{ raw.profile }}"
+    - --checkpoint
+    - "{{ raw.checkpoint }}"
+    - --config
+    - /etc/ampere-raw/config/stream.yaml
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.driver.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.dynamicAllocation.enabled: "false"
+    spark.sql.shuffle.partitions: "4"
+    spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
+    spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.iceberg_ampere_raw.type: rest
+    spark.sql.catalog.iceberg_ampere_raw.uri: "{{ raw.lakekeeper_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.warehouse: "{{ raw.warehouse }}"
+    spark.sql.catalog.iceberg_ampere_raw.rest.auth.type: oauth2
+    spark.sql.catalog.iceberg_ampere_raw.oauth2-server-uri: "{{ raw.lakekeeper_oauth_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.scope: "{{ raw.lakekeeper_scope }}"
+    spark.sql.catalog.iceberg_ampere_raw.token-exchange-enabled: "false"
+    spark.sql.catalog.iceberg_ampere_raw.header.X-Iceberg-Access-Delegation: client-managed
+    spark.sql.catalog.iceberg_ampere_raw.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
+    spark.hadoop.fs.s3.impl: org.apache.hadoop.fs.s3a.S3AFileSystem
+    spark.hadoop.fs.s3a.endpoint: "{{ raw.minio_endpoint }}"
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "{{ raw.minio_ssl_enabled }}"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+  volumes:
+    - name: ivy-cache
+      persistentVolumeClaim:
+        claimName: ivy-cache
+        readOnly: true
+    - name: stream-settings
+      configMap:
+        name: "{{ raw.stream_config_map }}"
+    - name: kafka-tls
+      projected:
+        sources:
+          - secret:
+              name: "{{ raw.kafka_tls_secret }}"
+              items:
+                - {key: user.p12, path: user.p12}
+                - {key: user.password, path: user.password}
+          - secret:
+              name: "{{ raw.kafka_ca_secret }}"
+              items:
+                - {key: ca.crt, path: ca.crt}
+    - name: registry-ca
+      secret:
+        secretName: "{{ raw.registry_ca_secret }}"
+  driver:
+    labels:
+      ampere.io/cdc-reader: spark
+    serviceAccount: "{{ raw.service_account }}"
+    cores: 1
+    coreRequest: "400m"
+    memory: "2048m"
+    memoryOverhead: "512m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node3
+    volumeMounts:
+      - &ivyMount
+        name: ivy-cache
+        mountPath: /opt/spark/ampere-raw-jars
+        subPath: ampere-raw/spark-4.1.0-v1
+        readOnly: true
+      - &kafkaMount {name: kafka-tls, mountPath: /etc/ampere-raw/kafka, readOnly: true}
+      - {name: stream-settings, mountPath: /etc/ampere-raw/config, readOnly: true}
+      - {name: registry-ca, mountPath: /etc/ampere-raw/registry, readOnly: true}
+    env:
+      - &accessKey
+        name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.minio_secret }}", key: MINIO_ACCESS_KEY}
+      - &secretKey
+        name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.minio_secret }}", key: MINIO_SECRET_KEY}
+      - name: LAKEKEEPER_CLIENT_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.lakekeeper_secret }}", key: client-id}
+      - name: LAKEKEEPER_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.lakekeeper_secret }}", key: client-secret}
+      - name: PGHOST
+        value: "{{ raw.pg_host }}"
+      - name: PGPORT
+        value: "{{ raw.pg_port }}"
+      - name: PGDATABASE
+        value: "{{ raw.pg_database }}"
+      - name: PGUSER
+        valueFrom:
+          secretKeyRef: {name: pguser, key: pguser}
+      - name: PGPASSWORD
+        valueFrom:
+          secretKeyRef: {name: pgpass, key: pgpass}
+      - name: AMPERE_RAW_KAFKA_BROKER
+        value: "{{ raw.kafka_broker }}"
+      - name: AMPERE_RAW_KAFKA_CA_FILE
+        value: /etc/ampere-raw/kafka/ca.crt
+      - name: AMPERE_RAW_KAFKA_CLIENT_PKCS12
+        value: /etc/ampere-raw/kafka/user.p12
+      - name: AMPERE_RAW_KAFKA_CLIENT_PASSWORD_FILE
+        value: /etc/ampere-raw/kafka/user.password
+      - name: AMPERE_RAW_REGISTRY_API_BASE
+        value: "{{ raw.registry_api_base }}"
+      - name: SSL_CERT_FILE
+        value: /etc/ampere-raw/registry/ca.crt
+      - name: AMPERE_RAW_REGISTRY_USERNAME
+        value: reader
+      - name: AMPERE_RAW_REGISTRY_PASSWORD
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.registry_secret }}", key: "{{ raw.registry_password_key }}"}
+  executor:
+    labels:
+      ampere.io/cdc-reader: spark
+    instances: 2
+    cores: 1
+    coreRequest: "700m"
+    memory: "3072m"
+    memoryOverhead: "768m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts: [*ivyMount, *kafkaMount]
+    env: [*accessKey, *secretKey]

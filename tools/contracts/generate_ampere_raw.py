@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, Integer, Numeric, String
 from sqlalchemy.dialects.postgresql import dialect
 
+from docker.ampere_bootstrap.model.cdc_tables import TABLES
 from docker.ampere_bootstrap.model.persistence.schema import build_schema
 from tools.contracts.ampere_contract import (
     CONTRACT_VERSION,
@@ -18,7 +19,16 @@ from tools.contracts.ampere_contract import (
 )
 
 SOURCE = "ampere_source"
-DICTIONARIES = {"stores", "zones", "product_categories", "delivery_type", "order_statuses"}
+CDC_TABLES = frozenset(TABLES)
+SNAPSHOT_TABLES = frozenset({
+    "assortment",
+    "delivery_costing",
+    "stores",
+    "zones",
+    "product_categories",
+    "delivery_type",
+    "order_statuses",
+})
 PROFILE = "ampere_raw_events"
 
 
@@ -37,6 +47,18 @@ def iceberg_type(source_type) -> str:
     raise ValueError(f"Unsupported source type: {source_type}")
 
 
+def validate_capture_policy(source_names: set[str]) -> None:
+    overlap = CDC_TABLES & SNAPSHOT_TABLES
+    configured = CDC_TABLES | SNAPSHOT_TABLES
+    missing = source_names - configured
+    stale = configured - source_names
+    if overlap or missing or stale:
+        raise ValueError(
+            f"Invalid capture policy: overlap={sorted(overlap)}, "
+            f"missing={sorted(missing)}, stale={sorted(stale)}"
+        )
+
+
 def generate(document: dict) -> None:
     """Refresh generated definitions in place without rewriting legacy policies."""
     if type(document["contract_version"]) is not int or document["contract_version"] not in (7, CONTRACT_VERSION):
@@ -44,7 +66,9 @@ def generate(document: dict) -> None:
     catalog = document["catalog"]["ampere"]
     tables = {}
     postgres = dialect()
-    for table in build_schema(SOURCE).tables.values():
+    source_tables = build_schema(SOURCE).tables.values()
+    validate_capture_policy({table.name for table in source_tables})
+    for table in source_tables:
         columns = [
             {
                 "name": col.name,
@@ -61,7 +85,7 @@ def generate(document: dict) -> None:
             "columns": columns,
             "profile": {"physical_layout": {"profile": PROFILE}},
             "ingestion": {
-                "kind": "dictionary_snapshot" if table.name in DICTIONARIES else "wal_cdc",
+                "kind": "wal_cdc" if table.name in CDC_TABLES else "dictionary_snapshot",
                 "source_schema": SOURCE,
                 "source_table": table.name,
                 "entity_keys": list(table.primary_key.columns.keys()),
@@ -69,8 +93,6 @@ def generate(document: dict) -> None:
                 "source_order": ["_source_order"],
             },
         }
-    if not DICTIONARIES <= tables.keys():
-        raise ValueError("Dictionary policy references missing source tables")
     document["contract_version"] = CONTRACT_VERSION
     catalog["layers"]["ampere_raw"] = tables
     catalog["physical_profiles"][PROFILE] = {

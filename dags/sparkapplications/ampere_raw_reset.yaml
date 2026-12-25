@@ -1,0 +1,81 @@
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: ampere-raw-bootstrap
+  namespace: ampere
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "4.1.0"
+  image: "{{ var.value.ampere_raw_image }}"
+  imagePullSecrets: [ghcr-pull]
+  mainApplicationFile: local:///opt/spark/app/raw_reset.py
+  arguments: ["--confirm-reset-ampere-raw"]
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.driver.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.dynamicAllocation.enabled: "false"
+    spark.sql.shuffle.partitions: "4"
+    spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
+    spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.iceberg_ampere_raw.type: rest
+    spark.sql.catalog.iceberg_ampere_raw.uri: "{{ raw.lakekeeper_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.warehouse: "ampere-raw"
+    spark.sql.catalog.iceberg_ampere_raw.rest.auth.type: oauth2
+    spark.sql.catalog.iceberg_ampere_raw.oauth2-server-uri: "{{ raw.lakekeeper_oauth_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.scope: "{{ raw.lakekeeper_scope }}"
+    spark.sql.catalog.iceberg_ampere_raw.token-exchange-enabled: "false"
+    spark.sql.catalog.iceberg_ampere_raw.header.X-Iceberg-Access-Delegation: client-managed
+    spark.sql.catalog.iceberg_ampere_raw.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
+    spark.hadoop.fs.s3.impl: org.apache.hadoop.fs.s3a.S3AFileSystem
+    spark.hadoop.fs.s3a.endpoint: "{{ raw.minio_endpoint }}"
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "{{ raw.minio_ssl_enabled }}"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+  volumes:
+    - name: ivy-cache
+      persistentVolumeClaim:
+        claimName: ivy-cache
+        readOnly: true
+  driver:
+    serviceAccount: spark-operator-spark
+    cores: 1
+    coreRequest: "400m"
+    memory: "2048m"
+    memoryOverhead: "512m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts:
+      - &ivyMount
+        name: ivy-cache
+        mountPath: /opt/spark/ampere-raw-jars
+        subPath: ampere-raw/spark-4.1.0-v1
+        readOnly: true
+    env:
+      - &accessKey
+        name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.minio_secret }}", key: MINIO_ACCESS_KEY}
+      - &secretKey
+        name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.minio_secret }}", key: MINIO_SECRET_KEY}
+      - name: LAKEKEEPER_CLIENT_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.lakekeeper_secret }}", key: client-id}
+      - name: LAKEKEEPER_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef: {name: "{{ raw.lakekeeper_secret }}", key: client-secret}
+  executor:
+    instances: 1
+    cores: 1
+    coreRequest: "700m"
+    memory: "2000m"
+    memoryOverhead: "512m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts: [*ivyMount]
+    env: [*accessKey, *secretKey]

@@ -1,1 +1,122 @@
-"""Coordinate one independent Raw capture and release resources owned by the job."""
+"""Drain Kafka and then observe each PostgreSQL dictionary in the same Spark job."""
+
+import os
+from argparse import ArgumentParser
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pyspark.sql import DataFrame, SparkSession
+
+from ampere_raw.config import RawConfig, load_config
+from ampere_raw.contracts import TableSpec, build_specs
+from ampere_raw.models import decode_batch
+from ampere_raw.readers import (
+    KafkaReader,
+    RegistryClient,
+    dictionary_specs,
+    input_clients,
+    postgres_options,
+    read_snapshot,
+)
+from ampere_raw.writers import merge_events, write_snapshot
+from tools.contracts.ampere_contract import load_contract
+
+
+def run_stream(
+    reader: KafkaReader,
+    registry: RegistryClient,
+    config: RawConfig,
+    checkpoint: str,
+) -> None:
+    """Drain available records and propagate any sink failure to the driver."""
+    location = urlsplit(checkpoint)
+    if (
+        location.scheme != "s3a"
+        or not location.hostname
+        or not location.path.strip("/")
+        or location.username
+        or location.query
+        or location.fragment
+    ):
+        raise ValueError("Supply a dedicated s3a://bucket/checkpoint-prefix on MinIO")
+
+    specs = build_specs(load_contract())
+    for spec in specs.values():
+        if spec.kind == "wal_cdc":
+            topic = config.source_prefix + spec.name
+            run_topic(reader, registry, config, checkpoint.rstrip("/"), topic, spec)
+
+
+def run_topic(
+    reader: KafkaReader, registry: RegistryClient, config: RawConfig, checkpoint: str, topic: str, spec: TableSpec
+) -> None:
+    """Finish one topic before opening the next query on the same SparkSession."""
+    topics = {topic: spec}
+
+    def write_batch(batch: DataFrame, batch_id: int) -> None:
+        """Resolve writer schemas and commit this table before advancing its checkpoint."""
+        # The schema scan and merge share one Kafka read.
+        batch.persist()
+        try:
+            for spec, events in decode_batch(batch, registry, topics, max_schema_ids=config.registry.max_schema_ids):
+                merge_events(events, spec, config.iceberg)
+        finally:
+            batch.unpersist(blocking=True)
+
+    query = (
+        reader.stream([topic], config)
+        .writeStream.queryName(f"{config.streaming.query_name}_{spec.name}")
+        .option("checkpointLocation", f"{checkpoint}/{spec.name}")
+        .trigger(availableNow=True)
+        .foreachBatch(write_batch)
+        .start()
+    )
+    query.awaitTermination()
+
+
+def run_snapshots(spark: SparkSession, config: RawConfig, options: dict[str, str]) -> None:
+    """Read and publish one table at a time, even when the CDC stream was quiet."""
+    for spec in dictionary_specs(build_specs(load_contract())).values():
+        observed_at = datetime.now(UTC).isoformat(timespec="microseconds")
+        current = read_snapshot(spark, spec, config.postgresql, options).persist()
+        try:
+            write_snapshot(current, spec, config.iceberg, observed_at)
+        finally:
+            current.unpersist()
+
+
+def main() -> None:
+    """Run the Raw application with credentials injected by the SparkApplication."""
+    parser = ArgumentParser()
+    parser.add_argument("--profile", choices=("backfill", "daily"), required=True)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--checkpoint", required=True)
+    args = parser.parse_args()
+    config = load_config(args.config, profile=args.profile)
+    spark = (
+        SparkSession.builder.appName(config.spark.app_name)
+        .config("spark.sql.session.timeZone", config.spark.timezone)
+        .getOrCreate()
+    )
+    try:
+        spark.conf.set(
+            f"spark.sql.catalog.{config.iceberg.catalog}.credential",
+            os.environ["LAKEKEEPER_CLIENT_ID"] + ":" + os.environ["LAKEKEEPER_CLIENT_SECRET"],
+        )
+        if args.checkpoint.rstrip("/") == "s3a://ampere-raw/checkpoints/ampere_raw/tables":
+            from raw_reset import READY, checkpoint_path
+
+            fs, marker = checkpoint_path(spark, READY)
+            if not fs.exists(marker):
+                raise RuntimeError("Complete the Raw bootstrap before loading this checkpoint layout")
+        reader, registry = input_clients(spark, config, os.environ)
+        options = postgres_options(os.environ)
+        run_stream(reader, registry, config, args.checkpoint)
+        run_snapshots(spark, config, options)
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    main()
