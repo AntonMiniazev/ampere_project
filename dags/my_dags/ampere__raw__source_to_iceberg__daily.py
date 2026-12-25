@@ -1,4 +1,4 @@
-"""Run the daily profile of the Ampere Raw Spark application."""
+"""Airflow DAG to run the daily profile of the Ampere Raw Spark application."""
 
 from utils.ampere_raw_dag import build_raw_dag
 
