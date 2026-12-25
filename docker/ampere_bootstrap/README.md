@@ -37,8 +37,10 @@ Use `--reset --reset-cdc` from Git Bash on the Windows development machine.
 Supply the Kubernetes context and a Kafka admin client JSON file. The
 PostgreSQL role must own the publication and have permission to drop the
 connector's replication slot. Use the Ampere PG18 connector configured for
-`snapshot.mode=no_data`. Coordinate GitOps reconciliation if it would override
-connector state while the reset runs.
+`snapshot.mode=initial`. The reset clears connector offsets, then waits for
+Debezium to publish the four seeded dimension tables. The five fact topics are
+expected to remain empty until generation. Coordinate GitOps reconciliation
+if it would override connector state while the reset runs.
 
 ```json
 {
@@ -63,18 +65,26 @@ uv run --locked --package ampere_bootstrap --env-file .env python -m ampere_boot
   --kafka-client-config "$AMPERE_KAFKA_ADMIN_JSON"
 ```
 
-Pause the generator and Raw reader before confirming. Bootstrap waits for Debezium to stop, recreates the source, and reattaches its publication. It resets connector offsets and the replication slot and recreates the five table topics and the transaction topic under their existing names. It verifies that the data topics are empty and the Debezium task and slot are active before reporting success. Run the generator after success. Raw needs a new epoch and checkpoint because the recreated topics reuse offset numbers.
+Pause the generator and Raw reader before confirming. Bootstrap waits for Debezium to stop, recreates the source, and reattaches its publication. It resets connector offsets and the replication slot and recreates the nine table topics and the transaction topic under their existing names. It verifies that the five fact topics are empty and four dimension snapshots match the seed and the Debezium task and slot are active before reporting success. Run the generator after success. Raw needs a new epoch and checkpoint because the recreated topics reuse offset numbers.
 
 If a step fails, keep the generator and Raw reader paused. Check the connector state and confirm which reset stages ran before retrying. PostgreSQL, Kafka, and Connect operations commit separately, and retrying the full command recreates the source again.
 
 ## Run CDC reset from Airflow
 
-Pause generation and Raw, then trigger the manual
-`ampere__source__generators__init` DAG. It has one task and requires no run
-parameters. Each run recreates the `ampere_source` tables, reattaches the
-publication, resets the five Kafka data topics and the transaction topic, and
-verifies Debezium is ready. After success, run the generator separately and
-use a fresh Raw epoch and checkpoint.
+Pause generation and Raw and drain queued jobs before triggering the manual
+`ampere__source__generators__init` DAG. Select one required `reset_scope`.
+
+- `ampere_raw` purges only the 16 parallel Raw tables and clears the dedicated
+  `s3a://ampere-raw/checkpoints/ampere_raw/` tree. It recreates and validates the
+  contract. Verify Kafka still retains all required records before choosing this option.
+- `source_and_ampere_raw` first runs the source bootstrap with CDC reset, including
+  all nine business topics and transaction metadata. It then performs the same Raw reset.
+  Run the generator separately after both tasks succeed.
+
+The Raw stage runs [raw_reset.py](model/raw_reset.py) in the Raw Spark image.
+Set `ampere_raw_image` to the matching release. The source image stays lightweight.
+The two stages are separate transactions. Keep all writers stopped on failure and
+retry the failed stage before permitting loads. Do not replay a successful source reset.
 
 Publish a release containing the native clients and point the existing
 `ampere_bootstrap_image` Airflow Variable at that release.
@@ -87,5 +97,5 @@ The reset pod uses the `ampere-bootstrap-cdc-reset` service account and mounts
 and the TLS files it references under `/var/run/ampere-cdc-admin`. The service
 account needs to read Kafka `ampere-cdc` and read and patch KafkaConnector
 `ampere-source-cdc-pg18`. The Kafka identity needs describe, create and delete
-access to the five table topics and transaction topic. The pod must be able to
+access to the nine table topics and transaction topic. The pod must be able to
 reach the approved Kafka listener.

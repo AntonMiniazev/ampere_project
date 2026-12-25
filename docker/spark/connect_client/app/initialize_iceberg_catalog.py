@@ -7,7 +7,7 @@ import os
 
 from pyspark.sql import SparkSession
 
-from tools.contracts.ampere_contract import AmpereContract, ResolvedTable, load_contract
+from tools.contracts.ampere_contract import LAYERS, LEGACY_LAYERS, AmpereContract, ResolvedTable, load_contract
 from tools.contracts.spark_conformance import (
     quote_identifier,
     spark_type,
@@ -178,12 +178,12 @@ def _create_table(spark: SparkSession, contract: AmpereContract, table: Resolved
 def initialize(
     spark_remote: str | None = None,
     *,
-    layers: tuple[str, ...] = ("raw", "bronze", "silver", "gold"),
+    layers: tuple[str, ...] = LEGACY_LAYERS,
 ) -> None:
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
     logger = logging.getLogger("iceberg-catalog-init")
     contract = load_contract()
-    allowed_layers = {"raw", "bronze", "silver", "gold"}
+    allowed_layers = {table.layer for table in contract.tables.values()}
     if not layers or set(layers) - allowed_layers:
         raise ValueError(f"Unsupported catalog layers: {layers}")
     logger.info("Initializing %s contract v%s (%s tables)", contract.catalog_namespace, contract.version, len(contract.tables))
@@ -211,8 +211,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--layers",
         nargs="+",
-        choices=("raw", "bronze", "silver", "gold"),
-        default=("raw", "bronze", "silver", "gold"),
+        choices=LAYERS,
+        default=LEGACY_LAYERS,
     )
     args = parser.parse_args()
     initialize(layers=tuple(args.layers))

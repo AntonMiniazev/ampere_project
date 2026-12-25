@@ -1,7 +1,7 @@
 from datetime import datetime
 
-from airflow.sdk import DAG
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk import DAG, Param, Variable, task
 from kubernetes.client import V1ResourceRequirements
 
 from utils.ampere_airflow_shared_configs import (
@@ -11,6 +11,8 @@ from utils.ampere_airflow_shared_configs import (
     pod_image_pull_secrets,
     pod_secrets,
 )
+from utils.ampere_dag_config import spark_template_paths
+from utils.ampere_raw_dag import RAW_POOL, RAW_SETTINGS, raw_task
 
 DAG_ID = "ampere__source__generators__init"
 
@@ -26,12 +28,31 @@ with DAG(
     schedule=None,
     catchup=False,
     max_active_runs=1,
-    description="Reset the Ampere PostgreSQL source and its Kafka CDC topics.",
+    description="Reset Raw alone or reset PostgreSQL, Kafka CDC and Raw together.",
+    user_defined_macros={"raw": RAW_SETTINGS},
+    template_searchpath=spark_template_paths(__file__),
+    params={
+        "reset_scope": Param(
+            type="string",
+            enum=["ampere_raw", "source_and_ampere_raw"],
+            description="Both options purge Raw tables and checkpoints. The combined reset also replaces source and CDC.",
+        )
+    },
     tags=["layer:source", "system:postgres", "mode:init", "generation:v2"],
 ) as dag:
+    @task.branch
+    def choose_reset(**context):
+        """Require an explicit selection before any destructive action."""
+        if not Variable.get("ampere_raw_image"):
+            raise ValueError("Configure the Raw image before starting bootstrap")
+        scope = context["params"]["reset_scope"]
+        return {"ampere_raw": "reset__ampere_raw", "source_and_ampere_raw": "run__source__reset_cdc"}[scope]
+
     reset_cdc_task = KubernetesPodOperator(
         task_id="run__source__reset_cdc",
         name="ampere-source-bootstrap-cdc-reset",
+        pool=RAW_POOL,
+        deferrable=False,
         startup_timeout_seconds=240,
         image_pull_policy="IfNotPresent",
         image_pull_secrets=pod_image_pull_secrets(DAG_ID),
@@ -45,3 +66,7 @@ with DAG(
         **SOURCE_POD_DEFAULTS,
         **bootstrap_cdc_pod_config(),
     )
+
+    reset_raw = raw_task(profile="reset")
+    choose_reset() >> [reset_cdc_task, reset_raw]
+    reset_cdc_task >> reset_raw

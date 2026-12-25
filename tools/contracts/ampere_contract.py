@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 
-CONTRACT_VERSION = 7
-LAYERS = ("raw", "bronze", "silver", "gold")
+CONTRACT_VERSION = 8
+LEGACY_LAYERS = ("raw", "bronze", "silver", "gold")
+LAYERS = (*LEGACY_LAYERS, "ampere_raw")
+EVENT_COLUMNS = (("_op", "string"), ("_event_id", "string"), ("_source_order", "string"))
 DEFAULT_CONTRACT_PATH = Path(__file__).with_name("ampere_tables.json")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _TYPE = re.compile(
@@ -304,6 +306,36 @@ def _validate_ingestion(table_path: str, raw: Any, columns: dict[str, str]) -> d
     return result
 
 
+def _validate_ampere_raw(
+    path: str, name: str, raw: Any, columns: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Keep source keys distinct from event identity and allow key-only deletes."""
+    data = _object(raw, f"{path}.ingestion")
+    if data.get("kind") not in ("wal_cdc", "dictionary_snapshot"):
+        _fail(path, "expected wal_cdc or dictionary_snapshot")
+    if data.get("source_schema") != "ampere_source" or data.get("source_table") != name:
+        _fail(path, "source must match ampere_source table")
+    metadata = tuple((c["name"], c["type_text"]) for c in columns[-len(EVENT_COLUMNS):])
+    business = columns[:-len(EVENT_COLUMNS)]
+    if metadata != EVENT_COLUMNS or any(c["name"].startswith("_") for c in business):
+        _fail(path, "expected source columns followed by _op, _event_id and _source_order")
+    keys = data.get("entity_keys")
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+        _fail(path, "entity_keys must be a non-empty list of source column names")
+    required = {c["name"] for c in business if c["source_nullable"] is False}
+    if len(keys) != len(set(keys)) or not set(keys) <= required:
+        _fail(path, "entity_keys must be unique non-nullable source columns")
+    if data.get("event_identity") != ["_event_id"] or data.get("source_order") != ["_source_order"]:
+        _fail(path, "invalid event identity or order")
+    return {
+        **data,
+        "entity_keys": tuple(keys),
+        "event_identity": ("_event_id",),
+        "source_order": ("_source_order",),
+        "business_columns": tuple(c["name"] for c in business),
+    }
+
+
 def _validate_profile(name: str, raw: Any) -> dict[str, Any]:
     path = f"physical_profiles.{name}"
     profile = _object(raw, path)
@@ -332,22 +364,24 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
     except (OSError, json.JSONDecodeError) as exc:
         raise ContractError(f"Cannot read contract {contract_path}: {exc}") from exc
     root = _object(raw, "contract")
-    if root.get("contract_version") != CONTRACT_VERSION:
-        _fail("contract_version", f"expected {CONTRACT_VERSION}")
+    version = root.get("contract_version")
+    if type(version) is not int or version not in (7, CONTRACT_VERSION):
+        _fail("contract_version", f"expected 7 or {CONTRACT_VERSION}")
+    expected_layers = LEGACY_LAYERS if version == 7 else LAYERS
     catalog = _object(root.get("catalog"), "catalog")
     ampere = _object(catalog.get("ampere"), "catalog.ampere")
     layers = _object(ampere.get("layers"), "catalog.ampere.layers")
-    if set(layers) != set(LAYERS):
-        _fail("catalog.ampere.layers", f"must declare {', '.join(LAYERS)}")
+    if set(layers) != set(expected_layers):
+        _fail("catalog.ampere.layers", f"must declare {', '.join(expected_layers)}")
     inventory_raw = _object(ampere.get("table_inventory"), "catalog.ampere.table_inventory")
-    if set(inventory_raw) != {*LAYERS, "total"}:
-        _fail("catalog.ampere.table_inventory", f"must declare counts for {', '.join(LAYERS)} and total")
+    if set(inventory_raw) != {*expected_layers, "total"}:
+        _fail("catalog.ampere.table_inventory", f"must declare counts for {', '.join(expected_layers)} and total")
     inventory: dict[str, int] = {}
     for name, value in inventory_raw.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             _fail(f"catalog.ampere.table_inventory.{name}", "must be a positive integer")
         inventory[name] = value
-    if inventory["total"] != sum(inventory[layer] for layer in LAYERS):
+    if inventory["total"] != sum(inventory[layer] for layer in expected_layers):
         _fail("catalog.ampere.table_inventory.total", "must equal the sum of declared layer counts")
     profile_raw = _object(ampere.get("physical_profiles"), "catalog.ampere.physical_profiles")
     profiles = {
@@ -356,7 +390,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
     }
 
     resolved: dict[tuple[str, str], ResolvedTable] = {}
-    for layer in LAYERS:
+    for layer in expected_layers:
         layer_tables = _object(layers[layer], f"layers.{layer}")
         for raw_name, raw_table in layer_tables.items():
             name = _identifier(raw_name, f"layers.{layer}.{raw_name}")
@@ -380,6 +414,13 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
                     _fail(f"{column_path}.name", f"duplicate column {column_name!r}")
                 names.add(column_name)
                 columns.append({"name": column_name, "type_text": data_type.strip().lower(), "position": position})
+
+                if layer == "ampere_raw" and not column_name.startswith("_"):
+                    if not isinstance(column.get("source_nullable"), bool):
+                        _fail(column_path, "source_nullable must be a boolean")
+                    if not isinstance(column.get("source_type"), str) or not column["source_type"].strip():
+                        _fail(column_path, "source_type must describe the PostgreSQL column")
+                    columns[-1].update(source_nullable=column["source_nullable"], source_type=column["source_type"])
 
             table_profile = _object(table.get("profile"), f"{table_path}.profile")
             layout_override = _object(table_profile.get("physical_layout", {}), f"{table_path}.profile.physical_layout")
@@ -412,11 +453,15 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
                     _fail(f"{item_path}.direction", "must be asc or desc")
             write = _merge(profile.get("write", {}), table_profile.get("write", {}))
             publication = _validate_publication(layer, table_path, table.get("publication"), names)
-            ingestion = _validate_ingestion(
-                table_path, table.get("ingestion"),
-                {column["name"]: column["type_text"] for column in columns},
-            ) if layer == "raw" else None
-            if layer != "raw" and table.get("ingestion") is not None:
+            ingestion = None
+            if layer == "raw":
+                ingestion = _validate_ingestion(
+                    table_path, table.get("ingestion"),
+                    {column["name"]: column["type_text"] for column in columns},
+                )
+            elif layer == "ampere_raw":
+                ingestion = _validate_ampere_raw(table_path, name, table.get("ingestion"), columns)
+            elif table.get("ingestion") is not None:
                 _fail(f"{table_path}.ingestion", "is supported only for Raw tables")
             if layer in {"silver", "gold"}:
                 if write.get("distribution", "none") != "none":
@@ -454,9 +499,9 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
             )
     observed_inventory = {
         layer: sum(1 for table_layer, _ in resolved if table_layer == layer)
-        for layer in LAYERS
+        for layer in expected_layers
     }
-    for layer in LAYERS:
+    for layer in expected_layers:
         if observed_inventory[layer] != inventory[layer]:
             _fail(
                 f"catalog.ampere.table_inventory.{layer}",
@@ -464,7 +509,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
             )
     if len(resolved) != inventory["total"]:
         _fail("catalog.ampere.table_inventory.total", f"declares {inventory['total']} tables, found {len(resolved)}")
-    return AmpereContract(CONTRACT_VERSION, "ampere", profiles, inventory, resolved)
+    return AmpereContract(version, "ampere", profiles, inventory, resolved)
 
 
 def validate_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
@@ -472,7 +517,7 @@ def validate_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContrac
     contract = load_contract(path)
     print(
         f"Validated contract v{contract.version}: "
-        + ", ".join(f"{layer}={len(contract.layer_tables(layer))}" for layer in LAYERS)
+        + ", ".join(f"{layer}={len(contract.layer_tables(layer))}" for layer in contract.layer_inventory if layer != "total")
         + f"; total={len(contract.tables)}"
     )
     return contract

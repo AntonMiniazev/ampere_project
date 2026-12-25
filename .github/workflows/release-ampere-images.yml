@@ -57,6 +57,8 @@ jobs:
         include:
           - image: ampere-bootstrap
             dockerfile: docker/ampere_bootstrap/Dockerfile
+          - image: ampere-raw
+            dockerfile: docker/ampere_raw/Dockerfile
           - image: ampere-generator
             dockerfile: docker/ampere_generator/Dockerfile
 

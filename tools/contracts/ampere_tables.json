@@ -1,5 +1,5 @@
 {
-  "contract_version": 7,
+  "contract_version": 8,
   "contract_status": "implemented_not_deployed",
   "catalog": {
     "ampere": {
@@ -6554,6 +6554,1126 @@
               }
             }
           }
+        },
+        "ampere_raw": {
+          "stores": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "stores",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "zones": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "zone_name",
+                "type_text": "string",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "zones",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "product_categories": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "product_categories",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "products": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "product_key",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": true,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "VARCHAR(255)"
+              },
+              {
+                "name": "price",
+                "type_text": "decimal(10,2)",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "NUMERIC(10, 2)"
+              },
+              {
+                "name": "unit_type",
+                "type_text": "string",
+                "position": 5,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 6,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "chance",
+                "type_text": "decimal(4,2)",
+                "position": 7,
+                "source_nullable": false,
+                "source_type": "NUMERIC(4, 2)"
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 8,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 9,
+                "source_nullable": true,
+                "source_type": "DATE"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 10
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 11
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 12
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "products",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "assortment": {
+            "columns": [
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "assortment",
+              "entity_keys": [
+                "product_id",
+                "store_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "costing": {
+            "columns": [
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "avg_cost",
+                "type_text": "decimal(10,2)",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "NUMERIC(10, 2)"
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 5,
+                "source_nullable": true,
+                "source_type": "DATE"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "costing",
+              "entity_keys": [
+                "product_id",
+                "store_id",
+                "valid_from"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "delivery_type": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "delivery_type",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "delivery_costing": {
+            "columns": [
+              {
+                "name": "zone_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "tariff",
+                "type_text": "decimal(4,2)",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "NUMERIC(4, 2)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "delivery_costing",
+              "entity_keys": [
+                "zone_id",
+                "delivery_type_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "order_statuses": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "order_status",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "dictionary_snapshot",
+              "source_schema": "ampere_source",
+              "source_table": "order_statuses",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "clients": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "fullname",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(255)"
+              },
+              {
+                "name": "preferred_store_id",
+                "type_text": "int",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "registration_date",
+                "type_text": "date",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 5,
+                "source_nullable": true,
+                "source_type": "DATE"
+              },
+              {
+                "name": "churned",
+                "type_text": "boolean",
+                "position": 6,
+                "source_nullable": false,
+                "source_type": "BOOLEAN"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "clients",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "delivery_resource": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "fullname",
+                "type_text": "string",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "created_at",
+                "type_text": "date",
+                "position": 5,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 6,
+                "source_nullable": true,
+                "source_type": "DATE"
+              },
+              {
+                "name": "active_flag",
+                "type_text": "boolean",
+                "position": 7,
+                "source_nullable": false,
+                "source_type": "BOOLEAN"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 10
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "delivery_resource",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "orders": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "order_source_id",
+                "type_text": "int",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "order_zone_id",
+                "type_text": "int",
+                "position": 6,
+                "source_nullable": true,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "preferred_zone_id_at_order",
+                "type_text": "int",
+                "position": 7,
+                "source_nullable": true,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 8,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "total_amount",
+                "type_text": "decimal(12,4)",
+                "position": 9,
+                "source_nullable": false,
+                "source_type": "NUMERIC(12, 4)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 10
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 11
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 12
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "orders",
+              "entity_keys": [
+                "id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "order_product": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "quantity",
+                "type_text": "decimal(6,2)",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "NUMERIC(6, 2)"
+              },
+              {
+                "name": "sales_price",
+                "type_text": "decimal(10,2)",
+                "position": 5,
+                "source_nullable": false,
+                "source_type": "NUMERIC(10, 2)"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "order_product",
+              "entity_keys": [
+                "order_id",
+                "product_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "order_status_history": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "order_status_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "status_datetime",
+                "type_text": "timestamp_ntz",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "TIMESTAMP(2) WITHOUT TIME ZONE"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "order_status_history",
+              "entity_keys": [
+                "order_id",
+                "order_status_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "payments": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "amount",
+                "type_text": "decimal(12,4)",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "NUMERIC(12, 4)"
+              },
+              {
+                "name": "method",
+                "type_text": "string",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "payment_status",
+                "type_text": "string",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "VARCHAR(50)"
+              },
+              {
+                "name": "payment_date",
+                "type_text": "date",
+                "position": 5,
+                "source_nullable": false,
+                "source_type": "DATE"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "payments",
+              "entity_keys": [
+                "order_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          },
+          "delivery_tracking": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1,
+                "source_nullable": false,
+                "source_type": "INTEGER"
+              },
+              {
+                "name": "courier_id",
+                "type_text": "int",
+                "position": 2,
+                "source_nullable": false,
+                "source_type": "SMALLINT"
+              },
+              {
+                "name": "status",
+                "type_text": "string",
+                "position": 3,
+                "source_nullable": false,
+                "source_type": "VARCHAR(9)"
+              },
+              {
+                "name": "assigned_at",
+                "type_text": "timestamp_ntz",
+                "position": 4,
+                "source_nullable": false,
+                "source_type": "TIMESTAMP(2) WITHOUT TIME ZONE"
+              },
+              {
+                "name": "picked_up_at",
+                "type_text": "timestamp_ntz",
+                "position": 5,
+                "source_nullable": true,
+                "source_type": "TIMESTAMP(2) WITHOUT TIME ZONE"
+              },
+              {
+                "name": "delivered_at",
+                "type_text": "timestamp_ntz",
+                "position": 6,
+                "source_nullable": true,
+                "source_type": "TIMESTAMP(2) WITHOUT TIME ZONE"
+              },
+              {
+                "name": "_op",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_event_id",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "_source_order",
+                "type_text": "string",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_raw_events"
+              }
+            },
+            "ingestion": {
+              "kind": "wal_cdc",
+              "source_schema": "ampere_source",
+              "source_table": "delivery_tracking",
+              "entity_keys": [
+                "order_id"
+              ],
+              "event_identity": [
+                "_event_id"
+              ],
+              "source_order": [
+                "_source_order"
+              ]
+            }
+          }
         }
       },
       "physical_profiles": {
@@ -6708,6 +7828,13 @@
             "snapshot_retention_days": 14,
             "orphan_retention_days": 14
           }
+        },
+        "ampere_raw_events": {
+          "format_version": 2,
+          "write": {
+            "mode": "merge",
+            "distribution": "none"
+          }
         }
       },
       "table_inventory": {
@@ -6715,7 +7842,8 @@
         "bronze": 17,
         "silver": 18,
         "gold": 8,
-        "total": 59
+        "total": 75,
+        "ampere_raw": 16
       }
     }
   }

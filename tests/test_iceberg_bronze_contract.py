@@ -1,4 +1,4 @@
-"""Validate contract v6 layer resolution and key physical layouts."""
+"""Validate contract v8 layer resolution and key physical layouts."""
 
 from __future__ import annotations
 
@@ -16,14 +16,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class IcebergContractTests(unittest.TestCase):
-    def test_resolves_all_tables_profiles_columns_and_layouts(self) -> None:
+    def test_resolves_legacy_tables_profiles_columns_and_layouts(self) -> None:
         contract = load_contract(ROOT / "tools/contracts/ampere_tables.json")
-        self.assertEqual(contract.version, 6)
+        self.assertEqual(contract.version, 8)
         self.assertEqual(
             {layer: len(contract.layer_tables(layer)) for layer in ("raw", "bronze", "silver", "gold")},
-            {"raw": 16, "bronze": 17, "silver": 17, "gold": 8},
+            {"raw": 16, "bronze": 17, "silver": 18, "gold": 8},
         )
-        self.assertEqual(contract.layer_inventory["total"], 58)
         orders = contract.table("raw", "orders")
         self.assertEqual(orders.namespace, "raw")
         self.assertEqual(orders.ingestion["kind"], "staged_typed_parquet_manifest")

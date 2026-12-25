@@ -1,0 +1,31 @@
+spark:
+  app_name: ampere-raw
+  timezone: UTC
+
+kafka:
+  topic_prefix: ampere_source_cdc
+  group_id_prefix: ampere-source-spark-
+  starting_offsets: earliest
+  fail_on_data_loss: true
+  max_offsets_per_trigger: 50000
+  max_records_per_partition: 5000
+
+backfill:
+  max_offsets_per_trigger: 25000
+  max_records_per_partition: 5000
+
+registry:
+  timeout_seconds: 10
+  max_schema_ids: 64
+
+postgresql:
+  schema: ampere_source
+  fetch_size: 10000
+  num_partitions: 1
+
+iceberg:
+  catalog: iceberg_ampere_raw
+  namespace: ampere_raw
+
+streaming:
+  query_name: ampere_raw_cdc

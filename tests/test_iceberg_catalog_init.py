@@ -142,7 +142,11 @@ class CatalogInitTests(unittest.TestCase):
             initialize_catalog.initialize("sc://spark-connect.test:15002")
 
         builder.remote.assert_called_once_with("sc://spark-connect.test:15002")
-        self.assertEqual(create_table.call_count, len(contract.tables))
+        self.assertEqual(create_table.call_count, 59)
+        self.assertEqual(
+            {call.args[2].layer for call in create_table.call_args_list},
+            {"raw", "bronze", "silver", "gold"},
+        )
         session.stop.assert_called_once_with()
 
 
