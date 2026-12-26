@@ -4,7 +4,9 @@ import unittest
 from unittest.mock import patch
 
 from docker.ampere_bootstrap.model.cdc_tables import TABLES
-from docker.spark.connect_client.app import initialize_iceberg_catalog as initialize_catalog
+from docker.spark.connect_client.app import (
+    initialize_iceberg_catalog as initialize_catalog,
+)
 from tools.contracts.ampere_contract import load_contract
 
 

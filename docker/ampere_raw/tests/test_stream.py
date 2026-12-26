@@ -7,11 +7,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 import yaml
-from jinja2 import Environment
 from ampere_raw.config import load_config
 from ampere_raw.main import run_stream
 from ampere_raw.models import discover_schemas
 from ampere_raw.readers import KafkaReader
+from jinja2 import Environment
 
 from docker.ampere_bootstrap.model.cdc_tables import TABLES
 

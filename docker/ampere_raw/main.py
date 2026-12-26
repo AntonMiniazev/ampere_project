@@ -24,7 +24,6 @@ from ampere_raw.readers import (
 from ampere_raw.writers import merge_events, write_snapshot
 from tools.contracts.ampere_contract import load_contract
 
-
 logger = logging.getLogger("ampere_raw")
 
 
@@ -68,8 +67,8 @@ def run_topic(
         # The schema scan and merge share one Kafka read.
         batch.persist()
         try:
-            for spec, events in decode_batch(batch, registry, topics, max_schema_ids=config.registry.max_schema_ids):
-                merge_events(events, spec, config.iceberg)
+            for table_spec, events in decode_batch(batch, registry, topics, max_schema_ids=config.registry.max_schema_ids):
+                merge_events(events, table_spec, config.iceberg)
             batches += 1
         finally:
             batch.unpersist(blocking=True)

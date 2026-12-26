@@ -28,9 +28,10 @@ class RegistryClient:
         self.opener = opener
         self.timeout = timeout
         self._authorization: str | None = None
+        self._cached_writer_schema = lru_cache(maxsize=128)(self._fetch_writer_schema)
 
     @classmethod
-    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> "RegistryClient":
+    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> RegistryClient:
         """Send reader credentials only to the requested HTTPS endpoint."""
         if not api_base.startswith("https://"):
             raise ValueError("Registry credentials require HTTPS")
@@ -38,7 +39,6 @@ class RegistryClient:
         client._authorization = "Basic " + base64.b64encode(f"{username}:{password}".encode()).decode()
         return client
 
-    @lru_cache(maxsize=128)
     def writer_schema(self, schema_id: int) -> str:
         """Fetch the Avro record schema for a global ID.
 
@@ -52,6 +52,9 @@ class RegistryClient:
             URLError: Registry could not return the requested schema.
             ValueError: The response is invalid JSON or has no Avro record.
         """
+        return self._cached_writer_schema(schema_id)
+
+    def _fetch_writer_schema(self, schema_id: int) -> str:
         request = Request(
             f"{self.api_base}/ids/globalIds/{schema_id}?references=DEREFERENCE",
             headers={"Accept": "application/json"},
@@ -114,7 +117,7 @@ def kafka_connection_options(brokers: str, group_prefix: str, tls_options: dict[
 
 def input_clients(
     spark: SparkSession, config: RawConfig, env: Mapping[str, str]
-) -> tuple["KafkaReader", RegistryClient]:
+) -> tuple[KafkaReader, RegistryClient]:
     """Build driver clients from injected endpoints and mounted TLS files."""
     tls_options = {
         "kafka.ssl.truststore.type": "PEM",
