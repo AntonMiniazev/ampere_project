@@ -28,7 +28,6 @@ from ampere_generator.persistence.writers import (
     WriteReferences,
     apply_store_day,
     apply_store_mutations,
-    consolidate_day,
     ensure_on_delivery_status,
 )
 from ampere_generator.planning import plan_chunks
@@ -192,7 +191,9 @@ def resolve_range_plan(
         chunks = ()
         if expected_count <= (spec.end_date - spec.start_date).days:
             resume_from = spec.start_date + timedelta(days=expected_count)
-            chunks = tuple(plan_chunks(spec, resume_from=resume_from, commit_weekday=execution.commit_weekday))
+            chunks = tuple(
+                plan_chunks(spec, resume_from=resume_from, monthly_threshold_days=execution.monthly_threshold_days)
+            )
     return RangePlan(spec, root_seed, completed, chunks, ledger_head)
 
 
@@ -660,13 +661,10 @@ def _run_period(
                     policy_fingerprint,
                     contract_version,
                 )
-                written = apply_store_mutations(
-                    connection,
-                    ledger.source_schema,
-                    consolidate_day(buffered_day.store_groups),
-                    written,
-                    batch_size=batch_size,
-                )
+                for mutations in buffered_day.store_groups:
+                    written = apply_store_mutations(
+                        connection, ledger.source_schema, mutations, written, batch_size=batch_size
+                    )
                 prior = ledger.complete(connection, batch, inflation_evaluated=buffered_day.inflation_evaluated)
                 completed.append((prior, buffered_day.preparation_seconds + (perf_counter() - write_started)))
 

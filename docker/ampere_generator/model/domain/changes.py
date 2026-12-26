@@ -34,12 +34,10 @@ class Mutation:
         table: Destination business table.
         operation: Operation applied to every row.
         rows: Rows using the operation's logical frame schema.
-        phase: Dependency position within one simulated date, including skipped phases.
     """
     table: str
     operation: Operation
     rows: pl.DataFrame
-    phase: int = 0
 
 
 @dataclass(frozen=True, slots=True)
