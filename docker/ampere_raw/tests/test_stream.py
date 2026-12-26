@@ -109,8 +109,15 @@ class RawStreamTests(unittest.TestCase):
             ("daily", 1, "700m", "3072m", "768m"),
             ("backfill", 2, "1500m", "3840m", "1024m"),
         ):
-            rendered = render.render(raw={"profile": profile}, var={"value": {}})
+            candidate = f"ghcr.io/antonminiazev/ampere-raw@sha256:{'a' * 64}"
+            override = candidate if profile == "backfill" else None
+            rendered = render.render(
+                raw={"profile": profile},
+                params={"image_override": override},
+                var={"value": {"ampere_pipeline_image_tag": "v1.2.14"}},
+            )
             spec = yaml.safe_load(rendered)["spec"]
+            self.assertEqual(spec["image"], override or "ghcr.io/antonminiazev/ampere-raw:v1.2.14")
             driver, executor = spec["driver"], spec["executor"]
             self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
             self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "512m"))

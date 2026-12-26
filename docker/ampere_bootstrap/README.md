@@ -77,25 +77,40 @@ Pause generation and Raw and drain queued jobs before triggering the manual
 - `ampere_raw` purges only the 16 parallel Raw tables and clears the dedicated
   `s3a://ampere-raw/checkpoints/ampere_raw/` tree. It recreates and validates the
   contract. Verify Kafka still retains all required records before choosing this option.
+- `cdc_and_ampere_raw` preserves the source tables and generator progress. It
+  replaces the replication slot, connector offsets and CDC topics, verifies
+  that Kafka retains the initial snapshot of all nine tables, then resets Raw.
+  Run the Raw backfill from its new checkpoints. The snapshot reflects current
+  PostgreSQL rows and cannot recover CDC events Kafka already deleted.
 - `source_and_ampere_raw` first runs the source bootstrap with CDC reset, including
   all nine business topics and transaction metadata. It then performs the same Raw reset.
   Run the generator separately after both tasks succeed.
 
-Both tasks run the image selected by `ampere_bootstrap_image` (v1.2.11 or later).
+The v2 reset tasks use the `ampere-bootstrap` package selected by
+`ampere_pipeline_image_tag` or a candidate digest supplied as `image_override`.
+The source-preserving option requires a build with `--reset-cdc-preserve-source`.
+
+CDC reset creates one partition per topic with seven-day time retention.
+The business topic size limits total 39 GiB. The limits are 16 GiB for
+`order_product`, 7 GiB for `order_status_history`, 6 GiB for `delivery_tracking`,
+4 GiB for `payments`, 2 GiB for `orders`, and 1 GiB per dimension.
+The transaction topic has a separate 1 GiB limit. Check broker disk headroom
+before a large snapshot. Kafka deletes whole segments and disk use can exceed these limits.
+
 The [Raw stage](model/raw_reset.py) uses PyIceberg to request server-side purge
 through Lakekeeper and boto3 for the dedicated MinIO checkpoint prefix. It
 invalidates `_READY` before purge and restores it only after successful validation.
 This pod receives Lakekeeper and MinIO credentials separately from the source pod.
 
-The manual legacy catalog DAG uses the same [Python initializer](model/iceberg.py)
+The manual legacy catalog DAG continues to use `ampere_bootstrap_image` and the [Python initializer](model/iceberg.py)
 for Raw, Bronze, Silver and Gold. It creates missing tables, permits the supported
 nullable lineage and zone additions, and checks existing metadata. It receives
 only the Lakekeeper client credentials and never calls the Raw reset.
 The two stages are separate transactions. Keep all writers stopped on failure and
 retry the failed stage before permitting loads. Do not replay a successful source reset.
 
-Publish a release containing the native clients and point the existing
-`ampere_bootstrap_image` Airflow Variable at that release.
+Publish the coordinated v2 release containing the native clients and set
+`ampere_pipeline_image_tag` to its verified version.
 
 The reset defaults to the internal TLS listener at
 `ampere-cdc-kafka-bootstrap.ampere.svc:9093`. Set the optional

@@ -16,3 +16,12 @@ DIMENSION_TABLES = (
 )
 
 TABLES = FACT_TABLES + DIMENSION_TABLES
+
+# GiB per single-partition business topic. Dimensions use the 1 GiB default.
+RETENTION_GIB = {
+    "orders": 2,
+    "order_product": 16,
+    "order_status_history": 7,
+    "payments": 4,
+    "delivery_tracking": 6,
+}

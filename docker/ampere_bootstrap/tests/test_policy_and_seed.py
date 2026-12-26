@@ -139,15 +139,16 @@ def test_cli_reset_requires_one_confirmation(bootstrap_config, monkeypatch, caps
         assert "Reset cancelled." in output
 
 
-def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_config, monkeypatch):
-    """The DAG can confirm the reset without stdin and resume CDC after seeding."""
+@pytest.mark.parametrize("preserve_source", [False, True])
+def test_in_cluster_cdc_reset_respects_source_scope(bootstrap_config, monkeypatch, preserve_source):
+    """Confirm without stdin and run source bootstrap only for the full reset."""
     steps = []
     cdc = Mock()
     bootstrap = Mock()
     bootstrap.run.return_value = BootstrapResult("test_source", created=True)
-    cdc.preflight.side_effect = lambda *args: steps.append("preflight")
+    cdc.preflight.side_effect = lambda *args, **kwargs: steps.append("preflight")
     cdc.stop.side_effect = lambda: steps.append("stop")
-    cdc.finish.side_effect = lambda *args: steps.append("finish")
+    cdc.finish.side_effect = lambda *args, **kwargs: steps.append("finish")
     bootstrap.run.side_effect = lambda *args, **kwargs: (
         steps.append("bootstrap") or BootstrapResult("test_source", created=True)
     )
@@ -164,8 +165,7 @@ def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_conf
         main(
             [
                 *bootstrap_config,
-                "--reset",
-                "--reset-cdc",
+                *(["--reset-cdc-preserve-source"] if preserve_source else ["--reset", "--reset-cdc"]),
                 "--confirm-reset",
                 "--in-cluster",
                 "--kafka-broker",
@@ -176,6 +176,11 @@ def test_in_cluster_cdc_reset_binds_publication_before_restarting(bootstrap_conf
         )
         == 0
     )
-    assert steps == ["preflight", "stop", "bootstrap", "finish"]
+    assert steps == (["preflight", "stop", "finish"] if preserve_source else ["preflight", "stop", "bootstrap", "finish"])
     strimzi.close.assert_called_once()
-    assert bootstrap.run.call_args.kwargs["after_seed"].__name__ == "rebind_publication"
+    assert cdc.preflight.call_args.kwargs == {"preserve_source": preserve_source}
+    assert cdc.finish.call_args.kwargs == {"preserve_source": preserve_source}
+    if preserve_source:
+        bootstrap.run.assert_not_called()
+    else:
+        assert bootstrap.run.call_args.kwargs["after_seed"].__name__ == "rebind_publication"

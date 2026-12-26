@@ -1,0 +1,185 @@
+name: Build Ampere v2 candidates
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "docker/ampere_bootstrap/**"
+      - "docker/ampere_generator/**"
+      - "docker/ampere_raw/**"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Ampere v2 image to build
+        type: choice
+        required: true
+        options:
+          - ampere-bootstrap
+          - ampere-generator
+          - ampere-raw
+      commit_sha:
+        description: Optional commit on the selected branch (defaults to its tip)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the changed component folders or requested image
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          IMAGE: ${{ inputs.image }}
+          REQUESTED_SHA: ${{ inputs.commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit="$GITHUB_SHA"
+          if [[ -n "$IMAGE" ]]; then
+            if [[ -n "$REQUESTED_SHA" ]]; then
+              [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+              git merge-base --is-ancestor "$REQUESTED_SHA" "$GITHUB_SHA"
+              commit="$REQUESTED_SHA"
+            fi
+            matrix=$(python .github/scripts/ampere_v2_images.py plan "$commit" --image "$IMAGE")
+          else
+            if [[ "$BEFORE" =~ ^0+$ ]] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              BEFORE=$(git merge-base "$GITHUB_SHA" origin/main)
+            fi
+            matrix=$(python .github/scripts/ampere_v2_images.py plan "$commit" --base "$BEFORE")
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build and publish ${{ matrix.image }}
+    needs: plan
+    if: needs.plan.outputs.matrix != '' && needs.plan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    concurrency:
+      group: v2-image-${{ matrix.image }}-${{ matrix.fingerprint }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Resolve candidate reference
+        id: candidate
+        env:
+          IMAGE: ${{ matrix.image }}
+          FINGERPRINT: ${{ matrix.fingerprint }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$IMAGE"
+          candidate="$package:ci-input-$FINGERPRINT"
+          digest=$(python .github/scripts/ampere_v2_images.py digest "$candidate")
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "ref=$candidate" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v7
+        if: steps.candidate.outputs.digest == ''
+        with:
+          python-version: "3.14"
+      - name: Run component checks
+        if: steps.candidate.outputs.digest == ''
+        env:
+          FOLDER: ${{ matrix.folder }}
+        run: |
+          python -m pip install uv==0.13.5
+          uv sync --locked --all-packages
+          uv run --no-sync ruff check "$FOLDER"
+          uv run --no-sync --with jinja2 python -m pytest "$FOLDER/tests" -q --tb=short
+      - uses: docker/build-push-action@v6
+        if: steps.candidate.outputs.digest == ''
+        with:
+          context: .
+          file: ${{ matrix.folder }}/Dockerfile
+          load: true
+          tags: ${{ steps.candidate.outputs.ref }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Smoke-test and publish verified candidate
+        if: steps.candidate.outputs.digest == ''
+        env:
+          IMAGE: ${{ matrix.image }}
+          CANDIDATE: ${{ steps.candidate.outputs.ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$IMAGE" in
+            ampere-bootstrap)
+              docker run --rm "$CANDIDATE" --help | grep -- --reset-cdc
+              docker run --rm --entrypoint python "$CANDIDATE" -c \
+                'from ampere_bootstrap.cdc_clients import KafkaAdmin, StrimziAdmin'
+              ;;
+            ampere-generator)
+              docker run --rm "$CANDIDATE" --help | grep -- --start-date
+              ;;
+            ampere-raw)
+              docker run --rm --entrypoint python "$CANDIDATE" -c \
+                'from ampere_raw.config import load_config; load_config()'
+              ;;
+          esac
+          docker push "$CANDIDATE"
+      - name: Verify and report the published digest
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.ref }}
+          PACKAGE: ${{ steps.candidate.outputs.package }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          digest=$(python .github/scripts/ampere_v2_images.py digest "$CANDIDATE")
+          [[ -n "$digest" ]]
+          printf 'Commit: %s\n\nCandidate: \x60%s@%s\x60\n' \
+            "$COMMIT" "$PACKAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  pr:
+    name: Verify Ampere v2 candidates
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check images for the proposed merge
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python .github/scripts/ampere_v2_images.py check "$GITHUB_SHA" "$BASE" "$GITHUB_REPOSITORY_OWNER"

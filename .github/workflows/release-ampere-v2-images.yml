@@ -1,0 +1,64 @@
+name: Release Ampere v2 images
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: New shared v2 version (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      commit_sha:
+        description: Full SHA of the merged commit on main
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: ampere-v2-image-releases
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate release version and commit
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$COMMIT" "$GITHUB_SHA"
+          if git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            [[ "$(git rev-parse "refs/tags/$VERSION^{commit}")" == "$COMMIT" ]]
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Promote and verify all image digests
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit_sha }}
+        run: python .github/scripts/ampere_v2_images.py promote "$COMMIT" "$VERSION" "$GITHUB_REPOSITORY_OWNER"
+      - name: Tag the verified release commit
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git show-ref --verify --quiet "refs/tags/$VERSION"; then
+            git tag "$VERSION" "$COMMIT"
+          fi
+          git push origin "refs/tags/$VERSION"

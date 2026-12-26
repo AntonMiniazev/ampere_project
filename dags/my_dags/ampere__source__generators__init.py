@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
-from airflow.sdk import DAG, Param, Variable, task
+from airflow.sdk import DAG, Param, task
 from kubernetes.client import V1ResourceRequirements
 
 from utils.ampere_airflow_shared_configs import (
@@ -13,6 +13,7 @@ from utils.ampere_airflow_shared_configs import (
     pod_secrets,
 )
 from utils.ampere_raw_dag import RAW_POOL
+from utils.ampere_v2_images import image_override_param
 
 DAG_ID = "ampere__source__generators__init"
 
@@ -28,12 +29,13 @@ with DAG(
     schedule=None,
     catchup=False,
     max_active_runs=1,
-    description="Reset Raw alone or reset PostgreSQL, Kafka CDC and Raw together.",
+    description="Reset Raw, rebuild CDC and Raw from the existing source, or reset all three.",
     params={
+        "image_override": image_override_param("ampere-bootstrap"),
         "reset_scope": Param(
             type="string",
-            enum=["ampere_raw", "source_and_ampere_raw"],
-            description="Both options purge Raw tables and checkpoints. The combined reset also replaces source and CDC.",
+            enum=["ampere_raw", "cdc_and_ampere_raw", "source_and_ampere_raw"],
+            description="All scopes purge Raw. The CDC scopes replace Kafka history. Only the full reset reseeds PostgreSQL.",
         )
     },
     tags=["layer:source", "system:postgres", "mode:init", "generation:v2"],
@@ -42,28 +44,37 @@ with DAG(
     @task.branch
     def choose_reset(**context):
         """Require an explicit selection before any destructive action."""
-        if not Variable.get("ampere_bootstrap_image"):
-            raise ValueError("Configure the bootstrap image before starting bootstrap")
         scope = context["params"]["reset_scope"]
-        return {"ampere_raw": "reset__ampere_raw", "source_and_ampere_raw": "run__source__reset_cdc"}[scope]
+        return {
+            "ampere_raw": "reset__ampere_raw",
+            "cdc_and_ampere_raw": "run__source__resnapshot_cdc",
+            "source_and_ampere_raw": "run__source__reset_cdc",
+        }[scope]
 
-    reset_cdc_task = KubernetesPodOperator(
-        task_id="run__source__reset_cdc",
-        name="ampere-source-bootstrap-cdc-reset",
-        pool=RAW_POOL,
-        deferrable=False,
-        startup_timeout_seconds=240,
-        image_pull_policy="IfNotPresent",
-        image_pull_secrets=pod_image_pull_secrets(DAG_ID),
-        secrets=pod_secrets(DAG_ID),
-        env_vars=SOURCE_TARGET_ENV.copy(),
-        container_resources=V1ResourceRequirements(
-            requests={"cpu": "1", "memory": "2Gi"},
-            limits={"cpu": "2", "memory": "4Gi"},
-        ),
-        is_delete_operator_pod=True,
-        **SOURCE_POD_DEFAULTS,
-        **bootstrap_cdc_pod_config(),
+    def cdc_reset_task(task_id: str, name: str, *, preserve_source: bool) -> KubernetesPodOperator:
+        """Run the selected CDC reset using the same admin credentials."""
+        return KubernetesPodOperator(
+            task_id=task_id,
+            name=name,
+            pool=RAW_POOL,
+            deferrable=False,
+            startup_timeout_seconds=240,
+            image_pull_policy="IfNotPresent",
+            image_pull_secrets=pod_image_pull_secrets(DAG_ID),
+            secrets=pod_secrets(DAG_ID),
+            env_vars=SOURCE_TARGET_ENV.copy(),
+            container_resources=V1ResourceRequirements(
+                requests={"cpu": "1", "memory": "2Gi"},
+                limits={"cpu": "2", "memory": "4Gi"},
+            ),
+            is_delete_operator_pod=True,
+            **SOURCE_POD_DEFAULTS,
+            **bootstrap_cdc_pod_config(preserve_source=preserve_source),
+        )
+
+    reset_cdc = cdc_reset_task("run__source__reset_cdc", "ampere-source-bootstrap-cdc-reset", preserve_source=False)
+    resnapshot_cdc = cdc_reset_task(
+        "run__source__resnapshot_cdc", "ampere-source-bootstrap-cdc-resnapshot", preserve_source=True
     )
 
     reset_raw = KubernetesPodOperator(
@@ -74,5 +85,5 @@ with DAG(
         startup_timeout_seconds=240,
         **iceberg_admin_pod_config(reset_raw=True),
     )
-    choose_reset() >> [reset_cdc_task, reset_raw]
-    reset_cdc_task >> reset_raw
+    choose_reset() >> [reset_cdc, resnapshot_cdc, reset_raw]
+    [reset_cdc, resnapshot_cdc] >> reset_raw

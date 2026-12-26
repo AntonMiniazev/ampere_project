@@ -7,7 +7,9 @@ from unittest.mock import MagicMock, Mock, call
 import pytest
 from sqlalchemy.engine import URL
 
+from ampere_bootstrap.cdc_clients import KafkaAdmin
 from ampere_bootstrap.cdc_reset import (
+    BUSINESS_TOPICS,
     CLUSTER,
     CONNECTOR,
     DIMENSION_TOPICS,
@@ -21,7 +23,8 @@ from ampere_bootstrap.cdc_reset import (
 )
 
 
-def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch):
+@pytest.mark.parametrize("preserve_source", [False, True])
+def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch, preserve_source):
     events = []
     topics = {*TOPICS, "unrelated"}
     old_topics = set(topics)
@@ -70,25 +73,53 @@ def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch)
     monkeypatch.setattr(CdcReset, "_running", lambda self: True)
     monkeypatch.setattr(CdcReset, "_slot_active", staticmethod(lambda engine: True))
 
-    expected_offsets = {topic: 100 for topic in DIMENSION_TOPICS}
+    snapshot_topics = BUSINESS_TOPICS if preserve_source else DIMENSION_TOPICS
+    expected_offsets = {topic: 100 for topic in snapshot_topics}
 
     monkeypatch.setattr(
         CdcReset,
-        "_expected_dimension_offsets",
-        staticmethod(lambda engine: expected_offsets),
+        "_expected_offsets",
+        staticmethod(lambda engine, tables: expected_offsets),
     )
 
     kafka.end_offsets.return_value = expected_offsets
+    kafka.start_offsets.return_value = dict.fromkeys(snapshot_topics, 0)
 
-    CdcReset("broker", strimzi, kafka).finish(Engine())
+    CdcReset("broker", strimzi, kafka).finish(Engine(), preserve_source=preserve_source)
 
     assert events == ["drop slot", "reset offsets", "delete topics", "create topics", "running"]
-    assert [call.args[0] for call in kafka.empty_topics.call_args_list] == [
-        TOPICS,
-        FACT_TOPICS,
-    ]
+    assert [call.args[0] for call in kafka.empty_topics.call_args_list] == (
+        [TOPICS] if preserve_source else [TOPICS, FACT_TOPICS]
+    )
+    kafka.end_offsets.assert_called_once_with(snapshot_topics)
 
-    kafka.end_offsets.assert_called_once_with(DIMENSION_TOPICS)
+
+def test_snapshot_rejects_expired_offsets():
+    kafka = Mock()
+    strimzi = Mock()
+    strimzi.get.return_value = {
+        "status": {"connectorStatus": {"connector": {"state": "RUNNING"}, "tasks": [{"state": "RUNNING"}]}}
+    }
+    topic = FACT_TOPICS[0]
+    kafka.end_offsets.return_value = {topic: 15}
+    kafka.start_offsets.return_value = {topic: 4}
+    with pytest.raises(ValueError, match="retention deleted"):
+        CdcReset("broker", strimzi, kafka)._snapshot_available({topic: 15})
+
+
+def test_create_topics_applies_retention_per_partition(tmp_path, monkeypatch):
+    config = tmp_path / "kafka.json"
+    config.write_text('{"security.protocol":"SSL"}', encoding="utf-8")
+    admin = Mock()
+    admin.create_topics.return_value = {}
+    monkeypatch.setattr("ampere_bootstrap.cdc_clients.AdminClient", Mock(return_value=admin))
+    KafkaAdmin("broker:9093", config, 10).create_topics(TOPICS)
+    requests = admin.create_topics.call_args.args[0]
+    assert all(request.num_partitions == 1 for request in requests)
+    assert all(request.config["retention.ms"] == "604800000" for request in requests)
+    assert [int(request.config["retention.bytes"]) // 1024**3 for request in requests] == [
+        2, 16, 7, 4, 6, 1, 1, 1, 1, 1,
+    ]
 
 
 @pytest.mark.parametrize("broker", ["kafka.ampere.svc:9094", "kafka-api.local:19094"])

@@ -44,6 +44,8 @@ To regenerate the diagrams and DAG inventory, run `uv run python tools/docs/gene
 
 ## Iceberg maintenance
 
-Manual catalog initialization uses a Python pod on node4 with `ampere_bootstrap_image` (v1.2.11 or later). It creates and validates the legacy Raw, Bronze, Silver and Gold contracts through PyIceberg. The v2 bootstrap uses the same image in a separate task to reset only `ampere_raw` and its MinIO checkpoints.
+Manual catalog initialization uses a Python pod on node4 with `ampere_bootstrap_image` (v1.2.11 or later). It creates and validates the legacy Raw, Bronze, Silver and Gold contracts through PyIceberg. The v2 bootstrap uses the `ampere-bootstrap` package to reset `ampere_raw` and its MinIO checkpoints.
+
+Bootstrap, Generator and Source to Raw v2 share the GHCR version in `ampere_pipeline_image_tag`. An individual DAG run can use a candidate from its own package by digest through `image_override`. Branch CI publishes candidates for changed component folders and accepts explicit builds for shared input changes. The v2 release workflow verifies and promotes images for a merged commit before creating its version tag.
 
 Sunday housekeeping runs as a SparkApplication with the versioned Ivy mount and `iceberg_maintenance_image` (Ampere Raw v1.2.10 or later). Both legacy jobs retain the Iceberg mutation pool. Curie triggers housekeeping asynchronously. Set `iceberg_housekeeping_dry_run` to true to preview maintenance. Interactive Spark Connect can stay at zero replicas.
