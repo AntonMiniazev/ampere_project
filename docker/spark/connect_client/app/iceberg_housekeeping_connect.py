@@ -1,4 +1,4 @@
-"""Maintain contract-managed Iceberg tables through the shared Spark Connect service."""
+"""Maintain contract-managed Iceberg tables using a supplied Spark session."""
 
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ def _compact_table(
 
     def report_wait() -> None:
         while not finished.wait(120):
-            LOGGER.info("Still waiting for Iceberg compaction of %s: elapsed_seconds=%d; check Spark Connect task logs for file-group progress", name, int(time.monotonic() - started))
+            LOGGER.info("Still waiting for Iceberg compaction of %s: elapsed_seconds=%d; check Spark task logs for file-group progress", name, int(time.monotonic() - started))
 
     reporter = Thread(target=report_wait, daemon=True)
     reporter.start()
@@ -286,7 +286,11 @@ def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = Fa
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     completed = 0
     compacted = 0
-    namespaces = sorted({(CATALOGS[table.layer], table.namespace) for table in CONTRACT.tables.values()})
+    namespaces = sorted({
+        (catalog, table.namespace)
+        for layer, catalog in CATALOGS.items()
+        for table in CONTRACT.layer_tables(layer)
+    })
     for catalog, schema in namespaces:
         tables = _tables(spark, catalog, schema)
         LOGGER.info("Discovered %s contract tables in %s.%s", len(tables), catalog, schema)

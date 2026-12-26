@@ -1,58 +1,36 @@
-"""Initialize Lakekeeper Iceberg tables through the shared Spark Connect service."""
-
-from __future__ import annotations
+"""Airflow DAG for Iceberg catalog-init through Spark Operator."""
 
 from datetime import datetime, timedelta
 
-from airflow import DAG
-from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
-from airflow.sdk import Variable
-from kubernetes.client import V1LocalObjectReference, V1ResourceRequirements
+from airflow.sdk import DAG
 
-from utils.ampere_dag_config import (
-    ICEBERG_MUTATION_POOL,
-    load_silver_dag_config,
-    resolve_spark_connect_client_image,
-    standard_default_args,
-)
-
+from utils.ampere_dag_config import ICEBERG_MUTATION_POOL, spark_template_paths, standard_default_args
+from utils.ampere_raw_dag import RAW_SETTINGS
+from utils.safe_spark_kubernetes import SafeSparkKubernetesOperator
 
 DAG_ID = "ampere__iceberg__catalog__init"
-CONFIG = load_silver_dag_config()
 
 with DAG(
     dag_id=DAG_ID,
     default_args=standard_default_args(retries=1),
     schedule=None,
     start_date=datetime(2025, 8, 24),
-    tags=["layer:catalog", "format:iceberg", "system:spark-connect", "mode:manual"],
+    tags=["layer:catalog", "format:iceberg", "system:spark", "mode:manual"],
     catchup=False,
     max_active_runs=1,
+    template_searchpath=spark_template_paths(__file__),
+    user_defined_macros={"storage": RAW_SETTINGS, "maintenance_action": "catalog-init"},
 ) as dag:
-    initialize = KubernetesPodOperator(
+    SafeSparkKubernetesOperator(
         task_id="initialize__iceberg__catalog_from_contract_v7",
-        name="ampere-iceberg-catalog-init",
-        namespace=CONFIG.namespace,
-        image=resolve_spark_connect_client_image(),
-        image_pull_policy="Always",
-        image_pull_secrets=[V1LocalObjectReference(name="ghcr-pull")],
-        service_account_name=CONFIG.service_account,
-        node_selector=CONFIG.node_selector,
         pool=ICEBERG_MUTATION_POOL,
-        pool_slots=1,
-        cmds=["python3", "/opt/ampere/app/initialize_iceberg_catalog.py"],
-        env_vars={
-            "SPARK_REMOTE": Variable.get(
-                "iceberg_spark_connect_remote",
-                default="sc://spark-connect.ampere.svc.cluster.local:15002",
-            ),
-        },
-        container_resources=V1ResourceRequirements(
-            requests={"cpu": "250m", "memory": "512Mi"},
-            limits={"cpu": "1", "memory": "2Gi"},
-        ),
+        namespace="ampere",
+        application_file="iceberg_maintenance.yaml",
+        kubernetes_conn_id="kubernetes_default",
         execution_timeout=timedelta(hours=1),
         startup_timeout_seconds=600,
+        deferrable=False,
         get_logs=True,
-        is_delete_operator_pod=True,
+        log_events_on_failure=True,
+        do_xcom_push=False,
     )

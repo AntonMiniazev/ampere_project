@@ -175,6 +175,15 @@ def _create_table(spark: SparkSession, contract: AmpereContract, table: Resolved
     logging.info("Initialized %s.%s.%s from contract v%s", catalog, namespace, table.name, contract.version)
 
 
+def initialize_tables(spark: SparkSession, contract: AmpereContract, layers: tuple[str, ...]) -> None:
+    """Create and validate selected layers using the caller's Spark session."""
+    for layer in layers:
+        for table in contract.layer_tables(layer):
+            _create_table(spark, contract, table)
+    count = sum(len(contract.layer_tables(layer)) for layer in layers)
+    logging.info("Initialized and validated %s selected contract tables", count)
+
+
 def initialize(
     spark_remote: str | None = None,
     *,
@@ -195,11 +204,7 @@ def initialize(
     ).getOrCreate()
     try:
         logger.info("Using existing Spark Connect session at %s", spark_remote)
-        for layer in layers:
-            for table in contract.layer_tables(layer):
-                _create_table(spark, contract, table)
-        initialized_count = sum(len(contract.layer_tables(layer)) for layer in layers)
-        logger.info("Initialized and validated %s selected contract tables", initialized_count)
+        initialize_tables(spark, contract, layers)
     finally:
         spark.stop()
 
