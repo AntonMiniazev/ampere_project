@@ -22,4 +22,8 @@ WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
 
+COPY tools/__init__.py ./tools/
+COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
+RUN python -B -c "from ampere_bootstrap.iceberg import definition, load_contract; import ampere_bootstrap.raw_reset; from pyiceberg.io.fsspec import FsspecFileIO; [definition(t) for t in load_contract().tables.values()]"
+
 ENTRYPOINT ["python", "-m", "ampere_bootstrap"]

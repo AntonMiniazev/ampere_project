@@ -105,9 +105,8 @@ def main() -> None:
             os.environ["LAKEKEEPER_CLIENT_ID"] + ":" + os.environ["LAKEKEEPER_CLIENT_SECRET"],
         )
         if args.checkpoint.rstrip("/") == "s3a://ampere-raw/checkpoints/ampere_raw/tables":
-            from raw_reset import READY, checkpoint_path
-
-            fs, marker = checkpoint_path(spark, READY)
+            marker = spark._jvm.org.apache.hadoop.fs.Path(args.checkpoint.rstrip("/").rsplit("/", 1)[0] + "/_READY")
+            fs = marker.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
             if not fs.exists(marker):
                 raise RuntimeError("Complete the Raw bootstrap before loading this checkpoint layout")
         reader, registry = input_clients(spark, config, os.environ)

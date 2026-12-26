@@ -2,7 +2,13 @@ from pathlib import Path
 
 import yaml
 from airflow.providers.cncf.kubernetes.secret import Secret
-from kubernetes.client import V1LocalObjectReference, V1SecretVolumeSource, V1Volume, V1VolumeMount
+from kubernetes.client import (
+    V1LocalObjectReference,
+    V1ResourceRequirements,
+    V1SecretVolumeSource,
+    V1Volume,
+    V1VolumeMount,
+)
 
 profiles_path = Path(__file__).with_name("ampere_airflow_secret_profiles.yaml")
 SECRET_CONTRACT = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
@@ -75,4 +81,42 @@ def bootstrap_cdc_pod_config() -> dict:
             ),
         ],
         "volume_mounts": [V1VolumeMount(name="cdc-admin", mount_path=CDC_ADMIN_DIR, read_only=True)],
+    }
+
+
+def iceberg_admin_pod_config(*, reset_raw: bool) -> dict:
+    """Use the bootstrap image with Lakekeeper auth and task-specific storage access."""
+    from utils.ampere_raw_dag import RAW_SETTINGS
+
+    env = {key.upper(): RAW_SETTINGS[key] for key in ("lakekeeper_uri", "lakekeeper_oauth_uri", "lakekeeper_scope")}
+    secrets = [
+        Secret("env", "LAKEKEEPER_CLIENT_ID", RAW_SETTINGS["lakekeeper_secret"], "client-id"),
+        Secret("env", "LAKEKEEPER_CLIENT_SECRET", RAW_SETTINGS["lakekeeper_secret"], "client-secret"),
+    ]
+    if reset_raw:
+        env["MINIO_ENDPOINT"] = RAW_SETTINGS["minio_endpoint"]
+        secrets.extend(
+            [
+                Secret("env", "AWS_ACCESS_KEY_ID", RAW_SETTINGS["minio_secret"], "MINIO_ACCESS_KEY"),
+                Secret("env", "AWS_SECRET_ACCESS_KEY", RAW_SETTINGS["minio_secret"], "MINIO_SECRET_KEY"),
+            ]
+        )
+    else:
+        for layer in ("raw", "bronze", "silver", "gold"):
+            key = f"iceberg_{layer}_warehouse"
+            env[key.upper()] = "{{ var.value.get('" + key + "', '" + layer + "') }}"
+    return {
+        **SOURCE_POD_DEFAULTS,
+        "image": BOOTSTRAP_IMAGE,
+        "image_pull_secrets": [V1LocalObjectReference(name="ghcr-pull")],
+        "image_pull_policy": "IfNotPresent",
+        "cmds": ["python", "-m", "ampere_bootstrap.raw_reset" if reset_raw else "ampere_bootstrap.iceberg"],
+        "arguments": ["--confirm-reset-ampere-raw"] if reset_raw else [],
+        "env_vars": env,
+        "secrets": secrets,
+        "container_resources": V1ResourceRequirements(
+            requests={"cpu": "200m", "memory": "256Mi"}, limits={"cpu": "1", "memory": "512Mi"}
+        ),
+        "deferrable": False,
+        "is_delete_operator_pod": True,
     }
