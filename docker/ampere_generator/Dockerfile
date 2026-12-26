@@ -7,6 +7,7 @@ WORKDIR /build
 RUN pip install --no-cache-dir uv
 
 COPY pyproject.toml uv.lock README.md ./
+COPY docker/ampere_raw/pyproject.toml docker/ampere_raw/
 COPY docker/ampere_bootstrap/pyproject.toml docker/ampere_bootstrap/
 COPY docker/ampere_generator/pyproject.toml docker/ampere_generator/README.md docker/ampere_generator/
 COPY docker/ampere_generator/model/ docker/ampere_generator/model/
