@@ -37,15 +37,13 @@ RAW_SETTINGS = {
 
 def raw_task(*, profile: str) -> SafeSparkKubernetesOperator:
     """Submit a single non-deferrable SparkApplication under the Raw pool."""
-    if profile not in {"backfill", "daily", "reset"}:
+    if profile not in {"backfill", "daily"}:
         raise ValueError("Unknown Raw action")
-    reset = profile == "reset"
     return SafeSparkKubernetesOperator(
-        task_id="reset__ampere_raw" if reset else f"load__ampere_raw__{profile}",
+        task_id=f"load__ampere_raw__{profile}",
         pool=RAW_POOL,
         namespace="ampere",
-        application_file="ampere_raw_reset.yaml" if reset else "ampere_raw_cdc_template.yaml",
-        trigger_rule="none_failed_min_one_success" if reset else "all_success",
+        application_file="ampere_raw_cdc_template.yaml",
         kubernetes_conn_id="kubernetes_default",
         get_logs=True,
         log_events_on_failure=True,

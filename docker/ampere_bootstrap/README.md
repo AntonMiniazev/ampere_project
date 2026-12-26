@@ -81,8 +81,16 @@ Pause generation and Raw and drain queued jobs before triggering the manual
   all nine business topics and transaction metadata. It then performs the same Raw reset.
   Run the generator separately after both tasks succeed.
 
-The Raw stage runs [raw_reset.py](model/raw_reset.py) in the Raw Spark image.
-Set `ampere_raw_image` to the matching release. The source image stays lightweight.
+Both tasks run the image selected by `ampere_bootstrap_image` (v1.2.11 or later).
+The [Raw stage](model/raw_reset.py) uses PyIceberg to request server-side purge
+through Lakekeeper and boto3 for the dedicated MinIO checkpoint prefix. It
+invalidates `_READY` before purge and restores it only after successful validation.
+This pod receives Lakekeeper and MinIO credentials separately from the source pod.
+
+The manual legacy catalog DAG uses the same [Python initializer](model/iceberg.py)
+for Raw, Bronze, Silver and Gold. It creates missing tables, permits the supported
+nullable lineage and zone additions, and checks existing metadata. It receives
+only the Lakekeeper client credentials and never calls the Raw reset.
 The two stages are separate transactions. Keep all writers stopped on failure and
 retry the failed stage before permitting loads. Do not replay a successful source reset.
 
@@ -92,7 +100,7 @@ Publish a release containing the native clients and point the existing
 The reset defaults to the internal TLS listener at
 `ampere-cdc-kafka-bootstrap.ampere.svc:9093`. Set the optional
 `ampere_cdc_admin_broker` Airflow Variable to use another approved listener.
-The reset pod uses the `ampere-bootstrap-cdc-reset` service account and mounts
+The source reset pod uses the `ampere-bootstrap-cdc-reset` service account and mounts
 `ampere-bootstrap-cdc-admin` in the `ampere` namespace. Provide `client.json`
 and the TLS files it references under `/var/run/ampere-cdc-admin`. The service
 account needs to read Kafka `ampere-cdc` and read and patch KafkaConnector

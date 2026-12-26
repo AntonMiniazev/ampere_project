@@ -44,4 +44,6 @@ To regenerate the diagrams and DAG inventory, run `uv run python tools/docs/gene
 
 ## Iceberg maintenance
 
-Catalog initialization and Sunday housekeeping each submit a SparkApplication on node4. Set the Airflow Variable `iceberg_maintenance_image` to the released Ampere Raw image containing `iceberg_maintenance.py` (v1.2.10 or later). Both jobs use the versioned Ivy mount and the existing Iceberg mutation pool. They operate on Raw, Bronze, Silver and Gold. The separate v2 bootstrap owns `ampere_raw`. Curie triggers housekeeping on Sundays. Set `iceberg_housekeeping_dry_run` to true to preview maintenance. Interactive Spark Connect can stay at zero replicas.
+Manual catalog initialization uses a Python pod on node4 with `ampere_bootstrap_image` (v1.2.11 or later). It creates and validates the legacy Raw, Bronze, Silver and Gold contracts through PyIceberg. The v2 bootstrap uses the same image in a separate task to reset only `ampere_raw` and its MinIO checkpoints.
+
+Sunday housekeeping runs as a SparkApplication with the versioned Ivy mount and `iceberg_maintenance_image` (Ampere Raw v1.2.10 or later). Both legacy jobs retain the Iceberg mutation pool. Curie triggers housekeeping asynchronously. Set `iceberg_housekeeping_dry_run` to true to preview maintenance. Interactive Spark Connect can stay at zero replicas.
