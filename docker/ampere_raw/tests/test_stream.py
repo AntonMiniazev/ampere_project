@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
 import yaml
+from jinja2 import Environment
 from ampere_raw.config import load_config
 from ampere_raw.main import run_stream
 from ampere_raw.models import discover_schemas
@@ -103,13 +104,20 @@ class RawStreamTests(unittest.TestCase):
 
     def test_required_placement_on_both_roles(self):
         template = Path(__file__).resolve().parents[3] / "dags/sparkapplications/ampere_raw_cdc_template.yaml"
-        spec = yaml.safe_load(template.read_text(encoding="utf-8"))["spec"]
-        for role, node, heap, overhead in (
-            ("driver", "ampere-k8s-node3", "2048m", "512m"),
-            ("executor", "ampere-k8s-node4", "3072m", "768m"),
+        render = Environment(autoescape=False).from_string(template.read_text(encoding="utf-8"))
+        for profile, cores, cpu, heap, overhead in (
+            ("daily", 1, "700m", "3072m", "768m"),
+            ("backfill", 2, "1500m", "3840m", "1024m"),
         ):
-            self.assertEqual(spec[role]["nodeSelector"]["kubernetes.io/hostname"], node)
-            self.assertEqual(spec[role]["memory"], heap)
-            self.assertEqual(spec[role]["memoryOverhead"], overhead)
-        self.assertEqual(spec["executor"]["instances"], 2)
-        self.assertEqual(spec["sparkConf"]["spark.dynamicAllocation.enabled"], "false")
+            rendered = render.render(raw={"profile": profile}, var={"value": {}})
+            spec = yaml.safe_load(rendered)["spec"]
+            driver, executor = spec["driver"], spec["executor"]
+            self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
+            self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "512m"))
+            self.assertEqual(executor["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node4")
+            self.assertEqual((executor["memory"], executor["memoryOverhead"]), (heap, overhead))
+            self.assertEqual((executor["cores"], executor["coreRequest"]), (cores, cpu))
+            self.assertEqual(executor["instances"], 2)
+            self.assertEqual(spec["sparkConf"]["spark.dynamicAllocation.enabled"], "false")
+            self.assertEqual(spec["sparkConf"]["spark.log.level"], "WARN")
+            self.assertEqual(load_config(profile=profile).kafka.max_offsets_per_trigger, 50000)

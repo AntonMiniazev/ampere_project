@@ -542,7 +542,13 @@ def test_range_plan_resumes_after_canonical_date_and_preserves_supplemental_batc
     assert plan.root_seed == scheduled.scenario_seed == 42
     assert plan.completed_batches == (scheduled, supplemental)
     assert plan.ledger_head == supplemental
-    assert plan.chunks == (ChunkSpec(next_day, date(2026, 1, 31)), ChunkSpec(date(2026, 2, 1), end))
+    assert plan.chunks == (
+        ChunkSpec(next_day, date(2026, 1, 11)),
+        ChunkSpec(date(2026, 1, 12), date(2026, 1, 18)),
+        ChunkSpec(date(2026, 1, 19), date(2026, 1, 25)),
+        ChunkSpec(date(2026, 1, 26), date(2026, 2, 1)),
+        ChunkSpec(end, end),
+    )
     finished = resolve_range_plan(engine, ledger, dataset_id, RunSpec(day, day, seed=42), **options)
     assert finished.chunks == ()
     assert finished.completed_batches == plan.completed_batches
@@ -748,10 +754,10 @@ def test_legacy_zero_change_marker_survives_upgrade(registered_day_factory, monk
 
 
 def test_backfill_period_rolls_back_both_dates_when_second_write_fails(
-    registered_day, generation_policy, monkeypatch, caplog
+    registered_day_factory, generation_policy, monkeypatch, caplog
 ):
-    """Roll back both dates after a late error and retry the period."""
-    engine, ledger, _, day, run = registered_day
+    """Roll back both dates after a late error within one week."""
+    engine, ledger, _, day, run = registered_day_factory(first_date=date(2026, 1, 5))
     next_day = day + timedelta(days=1)
     spec = RunSpec(day, next_day, seed=42)
     config, routing = generation_policy
@@ -823,13 +829,13 @@ def small_period_policy(generation_policy):
     )
 
 
-def test_monthly_backfill_resumes_original_periods_after_february_rolls_back(
+def test_weekly_backfill_resumes_original_periods_after_february_rolls_back(
     registered_day_factory, small_period_policy, monkeypatch
 ):
-    """Keep January committed when a 30-day request resumes in February."""
-    january = date(2026, 1, 31)
-    february = date(2026, 2, 1)
-    march = date(2026, 3, 1)
+    """Keep the opening Sunday committed when the following week fails."""
+    january = date(2027, 1, 31)
+    february = date(2027, 2, 1)
+    march = date(2027, 3, 1)
     engine, ledger, dataset, _, run = registered_day_factory(first_date=january, **SMALL_PERIOD_COUNTS)
     schema = ledger.source_schema
     spec = RunSpec(january, march, seed=42)
@@ -857,7 +863,9 @@ def test_monthly_backfill_resumes_original_periods_after_february_rolls_back(
         assert pending.payment_date == february
     snapshot_reads.reset_mock()
     batches = run(spec=spec, generator_config=small_period_policy)
-    assert [call.args[2] for call in snapshot_reads.call_args_list] == [february, march]
+    assert [call.args[2] for call in snapshot_reads.call_args_list] == [
+        february + timedelta(days=7 * week) for week in range(5)
+    ]
     assert batches[0] == first
     assert [batch.business_date for batch in batches] == [january + timedelta(days=offset) for offset in range(30)]
     assert [batch.batch_sequence for batch in batches] == list(range(1, 31))
@@ -993,7 +1001,12 @@ def test_cli_initializes_ledger_after_bootstrap(
     lines = generated.stdout.splitlines()
     assert len(lines) == 2 * len(batches)
     progress_status = "prepared" if range_mode else "written"
-    for line, record in zip(lines[:len(batches)], batches, strict=True):
+    progress = [line for line in lines if f"status={progress_status}" in line]
+    generated_lines = [line for line in lines if "status=generated" in line]
+    if range_mode:
+        # January 4 is a Sunday. The first four dates commit before Monday starts.
+        assert lines == progress[:4] + generated_lines[:4] + progress[4:] + generated_lines[4:]
+    for line, record in zip(progress, batches, strict=True):
         assert re.fullmatch(
             rf".+ \| INFO \| ampere_generator.runner \| "
             rf"business_date={record.business_date} status={progress_status} elapsed_seconds=\d+\.\d{{3}} "
@@ -1001,7 +1014,7 @@ def test_cli_initializes_ledger_after_bootstrap(
             line,
         )
         assert float(line.rsplit("rss_mib=", 1)[1]) > 0
-    for line, record in zip(lines[len(batches):], batches, strict=True):
+    for line, record in zip(generated_lines, batches, strict=True):
         assert re.fullmatch(
             rf".+ \| INFO \| ampere_generator.runner \| "
             rf"business_date={record.business_date} batch={record.batch_id} status=generated elapsed_seconds=\d+\.\d{{3}}",

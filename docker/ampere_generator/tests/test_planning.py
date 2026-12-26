@@ -11,16 +11,19 @@ from ampere_generator.planning import plan_chunks
 @pytest.mark.parametrize(
     ("start", "end", "resume", "expected"),
     [
-        ("2026-01-20", "2026-02-17", None, [("2026-01-20", "2026-02-17")]),
-        ("2026-01-20", "2026-02-18", None, [("2026-01-20", "2026-01-31"), ("2026-02-01", "2026-02-18")]),
-        ("2028-01-20", "2028-03-10", "2028-02-25", [("2028-02-25", "2028-02-29"), ("2028-03-01", "2028-03-10")]),
-        ("2026-12-20", "2027-01-18", None, [("2026-12-20", "2026-12-31"), ("2027-01-01", "2027-01-18")]),
+        ("2026-01-01", "2026-01-31", None, [
+            ("2026-01-01", "2026-01-04"), ("2026-01-05", "2026-01-11"),
+            ("2026-01-12", "2026-01-18"), ("2026-01-19", "2026-01-25"), ("2026-01-26", "2026-01-31"),
+        ]),
+        ("2026-01-01", "2026-01-12", "2026-01-09", [("2026-01-09", "2026-01-11"), ("2026-01-12", "2026-01-12")]),
+        ("2028-02-27", "2028-03-01", None, [("2028-02-27", "2028-02-27"), ("2028-02-28", "2028-03-01")]),
+        ("2026-12-31", "2027-01-04", None, [("2026-12-31", "2027-01-03"), ("2027-01-04", "2027-01-04")]),
         ("2026-01-04", "2026-01-04", "2026-01-05", []),
-        ("9999-12-01", "9999-12-31", None, [("9999-12-01", "9999-12-31")]),
+        ("9999-12-31", "9999-12-31", None, [("9999-12-31", "9999-12-31")]),
     ],
 )
 def test_plan_chunks_uses_original_inclusive_range(start, end, resume, expected):
-    """Keep monthly splitting when a long request has a short suffix."""
+    """Keep weekly boundaries stable across partial weeks and retries."""
     spec = RunSpec(date.fromisoformat(start), date.fromisoformat(end))
     chunks = list(plan_chunks(spec, resume_from=date.fromisoformat(resume) if resume else None))
     assert chunks == [ChunkSpec(date.fromisoformat(first), date.fromisoformat(last)) for first, last in expected]
@@ -33,8 +36,11 @@ def test_plan_chunks_rejects_a_resume_before_the_request():
         list(plan_chunks(spec, resume_from=date(2026, 1, 1)))
 
 
-def test_packaged_execution_policy_requires_the_thirty_day_threshold():
-    """Keep monthly splitting fixed at a 30-day request threshold."""
-    assert load_config().execution.monthly_threshold_days == 30
-    with pytest.raises(ValidationError, match="monthly_threshold_days"):
-        ExecutionConfig(monthly_threshold_days=29)
+def test_packaged_execution_policy_commits_on_sunday():
+    """Validate the weekday and allow an explicit calendar override."""
+    assert load_config().execution.commit_weekday == 6
+    for invalid in (-1, 7, True):
+        with pytest.raises(ValidationError, match="commit_weekday"):
+            ExecutionConfig(commit_weekday=invalid)
+    spec = RunSpec(date(2026, 1, 1), date(2026, 1, 3))
+    assert [c.end_date.day for c in plan_chunks(spec, commit_weekday=4)] == [2, 3]

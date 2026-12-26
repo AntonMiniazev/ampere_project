@@ -1,9 +1,11 @@
 """Drain Kafka and then observe each PostgreSQL dictionary in the same Spark job."""
 
+import logging
 import os
 from argparse import ArgumentParser
 from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
 from pyspark.sql import DataFrame, SparkSession
@@ -21,6 +23,9 @@ from ampere_raw.readers import (
 )
 from ampere_raw.writers import merge_events, write_snapshot
 from tools.contracts.ampere_contract import load_contract
+
+
+logger = logging.getLogger("ampere_raw")
 
 
 def run_stream(
@@ -53,14 +58,19 @@ def run_topic(
 ) -> None:
     """Finish one topic before opening the next query on the same SparkSession."""
     topics = {topic: spec}
+    started = monotonic()
+    batches = 0
+    logger.info("CDC start table=%s", spec.name)
 
     def write_batch(batch: DataFrame, batch_id: int) -> None:
         """Resolve writer schemas and commit this table before advancing its checkpoint."""
+        nonlocal batches
         # The schema scan and merge share one Kafka read.
         batch.persist()
         try:
             for spec, events in decode_batch(batch, registry, topics, max_schema_ids=config.registry.max_schema_ids):
                 merge_events(events, spec, config.iceberg)
+            batches += 1
         finally:
             batch.unpersist(blocking=True)
 
@@ -73,17 +83,20 @@ def run_topic(
         .start()
     )
     query.awaitTermination()
+    logger.info("CDC complete table=%s batches=%d seconds=%.1f", spec.name, batches, monotonic() - started)
 
 
 def run_snapshots(spark: SparkSession, config: RawConfig, options: dict[str, str]) -> None:
     """Read and publish one table at a time, even when the CDC stream was quiet."""
     for spec in dictionary_specs(build_specs(load_contract())).values():
+        started = monotonic()
         observed_at = datetime.now(UTC).isoformat(timespec="microseconds")
         current = read_snapshot(spark, spec, config.postgresql, options).persist()
         try:
             write_snapshot(current, spec, config.iceberg, observed_at)
         finally:
             current.unpersist()
+        logger.info("JDBC complete table=%s seconds=%.1f", spec.name, monotonic() - started)
 
 
 def main() -> None:
@@ -93,13 +106,20 @@ def main() -> None:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--checkpoint", required=True)
     args = parser.parse_args()
+    logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logger.setLevel(logging.INFO)
     config = load_config(args.config, profile=args.profile)
+    logger.info(
+        "Raw start profile=%s max_offsets=%d records_per_partition=%d",
+        args.profile, config.kafka.max_offsets_per_trigger, config.kafka.max_records_per_partition,
+    )
     spark = (
         SparkSession.builder.appName(config.spark.app_name)
         .config("spark.sql.session.timeZone", config.spark.timezone)
         .getOrCreate()
     )
     try:
+        spark.sparkContext.setLogLevel("WARN")
         spark.conf.set(
             f"spark.sql.catalog.{config.iceberg.catalog}.credential",
             os.environ["LAKEKEEPER_CLIENT_ID"] + ":" + os.environ["LAKEKEEPER_CLIENT_SECRET"],

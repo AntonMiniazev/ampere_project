@@ -8,6 +8,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 
 import polars as pl
+from psycopg import sql
 from sqlalchemy import (
     Boolean,
     Column,
@@ -109,6 +110,22 @@ def apply_store_day(
     )
 
 
+def consolidate_day(groups: Iterable[tuple[Mutation, ...]]) -> tuple[Mutation, ...]:
+    """Combine stores by dependency phase, preserving store and row order within a date."""
+    phases: dict[int, list[Mutation]] = {}
+    for group in groups:
+        for mutation in group:
+            phases.setdefault(mutation.phase, []).append(mutation)
+    result = []
+    for phase in sorted(phases):
+        changes = phases[phase]
+        first = changes[0]
+        if any((m.table, m.operation) != (first.table, first.operation) for m in changes):
+            raise ValueError(f"Incompatible mutations in phase {phase}")
+        result.append(replace(first, rows=pl.concat([m.rows for m in changes])))
+    return tuple(result)
+
+
 def apply_store_mutations(
     connection: Connection,
     schema: str,
@@ -118,7 +135,7 @@ def apply_store_mutations(
     batch_size: int,
     capture: RowCapture | None = None,
 ) -> WriteReferences:
-    """Apply one store's ordered mutations inside a savepoint.
+    """Apply dependency-ordered mutations for one or more stores inside a savepoint.
 
     Args:
         connection: Connection in the caller's transaction.
@@ -260,7 +277,11 @@ def _insert_with_ids(
         field.name for field in target.c if field.name != "id" and (not field.nullable or field.name in rows.columns)
     ]
     returned_columns = (target.c.id,) if capture is None else tuple(target.c)
-    statement = target.insert().returning(*returned_columns, sort_by_parameter_order=True)
+    statement = (
+        target.insert()
+        .returning(*returned_columns, sort_by_parameter_order=True)
+        .execution_options(insertmanyvalues_page_size=batch_size)
+    )
     for chunk in rows.iter_slices(batch_size):
         returned = connection.execute(statement, chunk.select(columns).to_dicts()).mappings().all()
         generated = [row["id"] for row in returned]
@@ -287,7 +308,18 @@ def _insert_rows(
         batch_size: Maximum rows per insert batch.
         capture: Optional callback for provisional inserted row images.
     """
-    for chunk in rows.select(target.c.keys()).iter_slices(batch_size):
+    aligned = rows.select(target.c.keys())
+    if capture is None and connection.dialect.name == "postgresql" and connection.dialect.driver == "psycopg":
+        # Borrow the transaction's cursor. Only SQLAlchemy owns commit and rollback.
+        statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
+            sql.Identifier(target.schema, target.name),
+            sql.SQL(", ").join(map(sql.Identifier, aligned.columns)),
+        )
+        with connection.connection.driver_connection.cursor() as cursor, cursor.copy(statement) as stream:
+            for row in aligned.iter_rows(buffer_size=batch_size):
+                stream.write_row(row)
+        return
+    for chunk in aligned.iter_slices(batch_size):
         _insert_chunk(connection, target, chunk, capture)
 
 
@@ -472,10 +504,11 @@ def apply_lifecycle_mutations(
             if refs.null_count() or (refs <= 0).any() or refs.n_unique() != refs.len():
                 raise ValueError("Lifecycle writes require unique, resolved PostgreSQL order IDs per mutation")
 
-            for batch in mutation.rows.rename({"order_ref": "order_id"}).iter_slices(batch_size):
-                if mutation.operation == Operation.INSERT:
-                    _insert_chunk(connection, target, batch, capture)
-                else:
+            rows = mutation.rows.rename({"order_ref": "order_id"})
+            if mutation.operation == Operation.INSERT:
+                _insert_rows(connection, target, rows, batch_size, capture)
+            else:
+                for batch in rows.iter_slices(batch_size):
                     _update_lifecycle_rows(connection, target, batch, capture)
 
 

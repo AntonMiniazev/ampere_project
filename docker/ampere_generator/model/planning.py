@@ -1,9 +1,7 @@
-"""Split an inclusive backfill request into resumable date periods."""
+"""Split an inclusive backfill into independently committed calendar weeks."""
 
-from calendar import monthrange
 from collections.abc import Iterator
 from datetime import date, timedelta
-from typing import Literal
 
 from ampere_generator.domain.models import ChunkSpec, RunSpec
 
@@ -12,35 +10,27 @@ def plan_chunks(
     spec: RunSpec,
     *,
     resume_from: date | None = None,
-    monthly_threshold_days: Literal[30] = 30,
+    commit_weekday: int = 6,
 ) -> Iterator[ChunkSpec]:
-    """Yield remaining periods based on the original request length.
+    """Yield partial and full weeks without shifting boundaries on retry.
 
     Args:
-        spec: Original inclusive generation request.
-        resume_from: Earliest date still to generate, if a prefix is committed.
-        monthly_threshold_days: Original request length that enables monthly
-            splitting.
+        spec: Original inclusive backfill request.
+        resume_from: First uncommitted business date.
+        commit_weekday: Inclusive final weekday, Monday 0 through Sunday 6.
 
     Yields:
-        Inclusive date periods, clipped to the remaining request.
+        The uncommitted part of each calendar week, clipped to the request.
     """
-    if monthly_threshold_days != 30:
-        raise ValueError("Monthly planning threshold must be 30 days")
+    if type(commit_weekday) is not int or not 0 <= commit_weekday <= 6:
+        raise ValueError("commit_weekday must be between 0 and 6")
     cursor = spec.start_date if resume_from is None else resume_from
     if cursor < spec.start_date:
         raise ValueError("Resume date precedes the requested start")
-    if cursor > spec.end_date:
-        return
-
-    requested_days = (spec.end_date - spec.start_date).days + 1
-    if requested_days < monthly_threshold_days:
-        yield ChunkSpec(cursor, spec.end_date)
-        return
-
-    while True:
-        month_end = cursor.replace(day=monthrange(cursor.year, cursor.month)[1])
-        chunk_end = min(month_end, spec.end_date)
+    while cursor <= spec.end_date:
+        remaining = (spec.end_date - cursor).days
+        days_to_commit = (commit_weekday - cursor.weekday()) % 7
+        chunk_end = cursor + timedelta(days=min(remaining, days_to_commit))
         yield ChunkSpec(cursor, chunk_end)
         if chunk_end == spec.end_date:
             return

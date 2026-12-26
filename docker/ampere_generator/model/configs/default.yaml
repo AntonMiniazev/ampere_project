@@ -21,9 +21,9 @@ basket:
   weight_range: [0.1, 4.0]
   beta_alpha: 2.0
 execution:
-  monthly_threshold_days: 30
+  commit_weekday: 6  # Sunday, inclusive
   max_buffer_bytes: 805306368
-  sql_batch_size: 256
+  sql_batch_size: 1024
 routing:
   sources:
     ids: [1]

@@ -9,7 +9,7 @@ from hashlib import sha256
 from importlib.resources import files
 from math import isclose, isfinite
 from pathlib import Path
-from typing import Literal, Self, TypedDict
+from typing import Self, TypedDict
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -176,17 +176,16 @@ class ExecutionConfig(BaseModel):
     """Limits for buffered generation and PostgreSQL writes.
 
     Attributes:
-        monthly_threshold_days: Request length that activates calendar-month
-            periods.
+        commit_weekday: Last business date in each period (Monday 0 through Sunday 6).
         max_buffer_bytes: Maximum estimated bytes for buffered mutations.
         sql_batch_size: Maximum rows per SQL write batch.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    monthly_threshold_days: Literal[30] = 30
+    commit_weekday: int = Field(default=6, ge=0, le=6, strict=True)
     max_buffer_bytes: int = Field(default=805306368, gt=0, strict=True)
-    sql_batch_size: int = Field(default=256, gt=0, strict=True)
+    sql_batch_size: int = Field(default=1024, gt=0, strict=True)
 
 
 class GeneratorConfig(BaseModel):
