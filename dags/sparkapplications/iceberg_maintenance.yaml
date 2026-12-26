@@ -1,0 +1,88 @@
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: ampere-iceberg-{{ maintenance_action }}
+  namespace: ampere
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "4.1.0"
+  image: "{{ var.value.iceberg_maintenance_image }}"
+  imagePullSecrets: [ghcr-pull]
+  mainApplicationFile: local:///opt/spark/app/iceberg_maintenance.py
+  arguments:
+    - "{{ maintenance_action }}"
+{% if maintenance_action == "housekeeping" and var.value.get("iceberg_housekeeping_dry_run", "false") | trim | lower in ["1", "true", "yes"] %}
+    - "--dry-run"
+{% endif %}
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.driver.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.dynamicAllocation.enabled: "false"
+    spark.sql.shuffle.partitions: "4"
+    spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
+{% for layer in ["raw", "bronze", "silver", "gold"] %}
+    spark.sql.catalog.iceberg_{{ layer }}: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.iceberg_{{ layer }}.type: rest
+    spark.sql.catalog.iceberg_{{ layer }}.uri: "{{ storage.lakekeeper_uri }}"
+    spark.sql.catalog.iceberg_{{ layer }}.warehouse: "{{ var.value.get('iceberg_' ~ layer ~ '_warehouse', layer) }}"
+    spark.sql.catalog.iceberg_{{ layer }}.rest.auth.type: oauth2
+    spark.sql.catalog.iceberg_{{ layer }}.oauth2-server-uri: "{{ storage.lakekeeper_oauth_uri }}"
+    spark.sql.catalog.iceberg_{{ layer }}.scope: "{{ storage.lakekeeper_scope }}"
+    spark.sql.catalog.iceberg_{{ layer }}.token-exchange-enabled: "false"
+    spark.sql.catalog.iceberg_{{ layer }}.header.X-Iceberg-Access-Delegation: client-managed
+    spark.sql.catalog.iceberg_{{ layer }}.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
+{% endfor %}
+    spark.sql.session.timeZone: "UTC"
+    spark.hadoop.fs.s3.impl: org.apache.hadoop.fs.s3a.S3AFileSystem
+    spark.hadoop.fs.s3a.endpoint: "{{ storage.minio_endpoint }}"
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "{{ storage.minio_ssl_enabled }}"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+  volumes:
+    - name: ivy-cache
+      persistentVolumeClaim:
+        claimName: ivy-cache
+        readOnly: true
+  driver:
+    serviceAccount: spark-operator-spark
+    cores: 1
+    coreRequest: "400m"
+    memory: "2048m"
+    memoryOverhead: "512m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts:
+      - &ivyMount
+        name: ivy-cache
+        mountPath: /opt/spark/ampere-raw-jars
+        subPath: ampere-raw/spark-4.1.0-v1
+        readOnly: true
+    env:
+      - &accessKey
+        name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.minio_secret }}", key: MINIO_ACCESS_KEY}
+      - &secretKey
+        name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.minio_secret }}", key: MINIO_SECRET_KEY}
+      - name: LAKEKEEPER_CLIENT_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.lakekeeper_secret }}", key: client-id}
+      - name: LAKEKEEPER_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.lakekeeper_secret }}", key: client-secret}
+  executor:
+    instances: 1
+    cores: 2
+    coreRequest: "1300m"
+    memory: "4096m"
+    memoryOverhead: "1024m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts: [*ivyMount]
+    env: [*accessKey, *secretKey]

@@ -41,3 +41,7 @@ Use `uv run --frozen python -m tools.contracts.generate_ampere_raw` from the rep
 The resolver reads v7 and v8. Package the v8 JSON with its matching resolver. Older v7-only readers reject the new file. Legacy staged manifests retain their existing version. Catalog initialization defaults to the original four layers. Explicit selection of `ampere_raw` requires the separate `iceberg_ampere_raw` Spark catalog and verified warehouse isolation. This contract update does not deploy that catalog or change the daily chain.
 
 To regenerate the diagrams and DAG inventory, run `uv run python tools/docs/generate_dataflow_docs.py` from the repository root.
+
+## Iceberg maintenance
+
+Catalog initialization and Sunday housekeeping each submit a SparkApplication on node4. Set the Airflow Variable `iceberg_maintenance_image` to the released Ampere Raw image containing `iceberg_maintenance.py` (v1.2.10 or later). Both jobs use the versioned Ivy mount and the existing Iceberg mutation pool. They operate on Raw, Bronze, Silver and Gold. The separate v2 bootstrap owns `ampere_raw`. Curie triggers housekeeping on Sundays. Set `iceberg_housekeeping_dry_run` to true to preview maintenance. Interactive Spark Connect can stay at zero replicas.

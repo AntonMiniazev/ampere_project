@@ -20,13 +20,13 @@ WORKDIR /opt/spark/app
 COPY tools/__init__.py ./tools/
 COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
 COPY tools/contracts/spark_conformance.py ./tools/contracts/
-COPY docker/spark/connect_client/app/initialize_iceberg_catalog.py ./
+COPY docker/spark/connect_client/app/initialize_iceberg_catalog.py docker/spark/connect_client/app/iceberg_housekeeping_connect.py docker/spark/connect_client/app/iceberg_maintenance.py ./
 COPY docker/ampere_bootstrap/model/raw_reset.py ./
 COPY docker/ampere_raw/*.py ./ampere_raw/
 COPY docker/ampere_raw/configs/__init__.py docker/ampere_raw/configs/default.yaml ./ampere_raw/configs/
 
 USER 185
-RUN PYTHONPATH="$PYTHONPATH:/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip" python -B -c "import raw_reset, initialize_iceberg_catalog, ampere_raw.main, ampere_raw.contracts, pyspark; \
+RUN PYTHONPATH="$PYTHONPATH:/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip" python -B -c "import iceberg_maintenance, raw_reset, initialize_iceberg_catalog, ampere_raw.main, ampere_raw.contracts, pyspark; \
     from ampere_raw.config import load_config; \
     from tools.contracts.ampere_contract import load_contract; \
     assert pyspark.__version__ == '4.1.0'; \

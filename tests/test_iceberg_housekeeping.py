@@ -1,4 +1,4 @@
-"""Check that housekeeping resolves scope and thresholds from contract v6."""
+"""Check that housekeeping resolves scope and thresholds from the active contract."""
 
 from __future__ import annotations
 
@@ -19,11 +19,11 @@ SPEC.loader.exec_module(housekeeping)
 
 
 class HousekeepingContractTests(unittest.TestCase):
-    def test_contract_drives_all_58_housekeeping_targets(self) -> None:
-        self.assertEqual(len(housekeeping.CONTRACT.tables), 58)
+    def test_contract_drives_all_59_housekeeping_targets(self) -> None:
+        self.assertEqual(set(housekeeping.CATALOGS), {"raw", "bronze", "silver", "gold"})
         self.assertEqual(
             {layer: len(housekeeping.CONTRACT.layer_tables(layer)) for layer in ("raw", "bronze", "silver", "gold")},
-            {"raw": 16, "bronze": 17, "silver": 17, "gold": 8},
+            {"raw": 16, "bronze": 17, "silver": 18, "gold": 8},
         )
         self.assertEqual(
             housekeeping._contract_table("iceberg_bronze", "ops", "bronze_apply_registry").profile_name,
