@@ -23,7 +23,7 @@ from ampere_generator.domain.schemas import (
     empty_open_orders,
     empty_pending_payments,
 )
-from ampere_generator.persistence.writers import WriteReferences, apply_store_day, consolidate_day
+from ampere_generator.persistence.writers import WriteReferences, apply_store_day
 from ampere_generator.simulation.tracking import build_delivery_tracking, delivery_tracking_mutations
 
 DAY = date(2026, 1, 4)
@@ -192,18 +192,3 @@ def test_store_day_writer_rolls_back_inserts_when_order_reference_is_unresolved(
     assert connection.exec_driver_sql("SELECT count(*) FROM orders").scalar_one() == 0
     assert initial == WriteReferences()
     assert provisional == []
-
-
-def test_consolidation_keeps_sparse_store_milestones_in_order():
-    """A store without a pickup can still contribute a delivery to the last phase."""
-    def change(ref, status, phase):
-        rows = pl.DataFrame({"order_ref": [ref], "status": [status]})
-        return Mutation("delivery_tracking", Operation.UPDATE, rows, phase=phase)
-
-    changes = consolidate_day([
-        (change(1, "delivered", 8),),
-        (change(2, "picked_up", 6), change(2, "delivered", 8)),
-    ])
-    assert [m.rows.rows() for m in changes] == [[(2, "picked_up")], [(1, "delivered"), (2, "delivered")]]
-    with pytest.raises(ValueError, match="Incompatible"):
-        consolidate_day([(changes[0],), (replace(changes[0], table="payments"),)])
