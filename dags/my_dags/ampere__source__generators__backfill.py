@@ -13,6 +13,8 @@ from utils.ampere_airflow_shared_configs import (
     GENERATOR_ENV,
 )
 
+from utils.ampere_v2_images import image_override_param
+
 DAG_ID = "ampere__source__generators__backfill"
 
 default_args = {
@@ -30,6 +32,7 @@ with DAG(
     description=("Generate backfill data for the Ampere source."),
     tags=["layer:source", "system:postgres", "mode:backfill", "generation:v2"],
     params={
+        "image_override": image_override_param("ampere-generator"),
         "start_date": Param(type="string", format="date"),
         "end_date": Param(type="string", format="date"),
     },

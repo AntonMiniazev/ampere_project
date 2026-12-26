@@ -7,7 +7,7 @@ spec:
   type: Python
   mode: cluster
   sparkVersion: "4.1.0"
-  image: "{{ var.value.ampere_raw_image }}"
+  image: "{{ params.image_override or ('ghcr.io/antonminiazev/ampere-raw:' ~ var.value.ampere_pipeline_image_tag) }}"
   imagePullSecrets: [ghcr-pull]
   mainApplicationFile: local:///opt/spark/app/ampere_raw/main.py
   arguments:

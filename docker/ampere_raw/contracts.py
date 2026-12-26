@@ -26,7 +26,7 @@ class TableSpec:
     fields: tuple[SourceField, ...]
 
     @classmethod
-    def from_table(cls, table: ResolvedTable) -> "TableSpec":
+    def from_table(cls, table: ResolvedTable) -> TableSpec:
         policy = table.ingestion
         if table.layer != "ampere_raw" or policy is None:
             raise ValueError("Expected an ampere_raw table")

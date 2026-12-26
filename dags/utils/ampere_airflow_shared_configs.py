@@ -10,10 +10,12 @@ from kubernetes.client import (
     V1VolumeMount,
 )
 
+from utils.ampere_v2_images import release_image
+
 profiles_path = Path(__file__).with_name("ampere_airflow_secret_profiles.yaml")
 SECRET_CONTRACT = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
 
-BOOTSTRAP_IMAGE = "{{ var.value.ampere_bootstrap_image }}"
+BOOTSTRAP_IMAGE = release_image("ampere-bootstrap")
 CDC_ADMIN_BROKER = (
     "{{ var.value.get('ampere_cdc_admin_broker', '') | trim or 'ampere-cdc-kafka-bootstrap.ampere.svc:9093' }}"
 )
@@ -30,7 +32,7 @@ SOURCE_POD_DEFAULTS = {
     "get_logs": True,
 }
 
-GENERATOR_IMAGE = "{{ var.value.ampere_generator_image }}"
+GENERATOR_IMAGE = release_image("ampere-generator")
 GENERATOR_ENV = {
     **SOURCE_TARGET_ENV,
     "AMPERE_DATASET_ID": "{{ var.value.ampere_source_dataset_id }}",
@@ -57,14 +59,13 @@ def pod_image_pull_secrets(dag_id: str) -> list[V1LocalObjectReference]:
     return [V1LocalObjectReference(name=name) for name in dag["image_pull_secrets"]]
 
 
-def bootstrap_cdc_pod_config() -> dict:
+def bootstrap_cdc_pod_config(*, preserve_source: bool = False) -> dict:
     """Return the image, arguments and admin identity for the CDC reset pod."""
     return {
         "image": BOOTSTRAP_IMAGE,
         "arguments": [
             "--target-from-env",
-            "--reset",
-            "--reset-cdc",
+            *(["--reset-cdc-preserve-source"] if preserve_source else ["--reset", "--reset-cdc"]),
             "--confirm-reset",
             "--in-cluster",
             "--kafka-broker",
@@ -107,7 +108,7 @@ def iceberg_admin_pod_config(*, reset_raw: bool) -> dict:
             env[key.upper()] = "{{ var.value.get('" + key + "', '" + layer + "') }}"
     return {
         **SOURCE_POD_DEFAULTS,
-        "image": BOOTSTRAP_IMAGE,
+        "image": BOOTSTRAP_IMAGE if reset_raw else "{{ var.value.ampere_bootstrap_image }}",
         "image_pull_secrets": [V1LocalObjectReference(name="ghcr-pull")],
         "image_pull_policy": "IfNotPresent",
         "cmds": ["python", "-m", "ampere_bootstrap.raw_reset" if reset_raw else "ampere_bootstrap.iceberg"],

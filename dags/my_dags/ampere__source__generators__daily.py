@@ -13,6 +13,8 @@ from utils.ampere_airflow_shared_configs import (
     GENERATOR_ENV,
 )
 
+from utils.ampere_v2_images import image_override_param
+
 DAG_ID = "ampere__source__generators__daily"
 
 default_args = {
@@ -29,7 +31,10 @@ with DAG(
     max_active_runs=1,
     description=("Generate daily data for the Ampere source."),
     tags=["layer:source", "system:postgres", "mode:daily", "generation:v2"],
-    params={"run_date": Param(type="string", format="date")},
+    params={
+        "run_date": Param(type="string", format="date"),
+        "image_override": image_override_param("ampere-generator"),
+    },
 ) as dag:
     # Generate daily data in PostgreSQL.
     generate_data = KubernetesPodOperator(

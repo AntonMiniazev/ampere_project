@@ -44,6 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--check", action="store_true", help="Validate settings and seed data without connecting")
     action.add_argument("--reset", action="store_true", help="Replace the selected v2 dataset after confirmation")
+    action.add_argument(
+        "--reset-cdc-preserve-source",
+        action="store_true",
+        help="Recreate CDC topics and snapshot the existing source after confirmation",
+    )
     parser.add_argument("--reset-cdc", action="store_true", help="Also reset the Ampere CDC topics")
     parser.add_argument("--confirm-reset", action="store_true", help="Confirm reset in a noninteractive job")
     cluster_target = parser.add_mutually_exclusive_group()
@@ -53,16 +58,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--kafka-client-config", type=Path, help="Kafka admin client JSON file")
     args = parser.parse_args(argv)
     cdc_options = (args.kafka_broker, args.kafka_client_config)
-    if args.confirm_reset and not args.reset:
-        parser.error("--confirm-reset requires --reset")
-    if args.reset_cdc:
-        if not args.reset or not all(cdc_options) or not (args.kube_context or args.in_cluster):
-            parser.error("--reset-cdc requires --reset, a Kubernetes target and both Kafka client options")
+    preserve_source = args.reset_cdc_preserve_source
+    reset_cdc = args.reset_cdc or preserve_source
+    if args.confirm_reset and not (args.reset or preserve_source):
+        parser.error("--confirm-reset requires a reset action")
+    if args.reset_cdc and not args.reset:
+        parser.error("--reset-cdc requires --reset")
+    if reset_cdc:
+        if not all(cdc_options) or not (args.kube_context or args.in_cluster):
+            parser.error("CDC reset requires a Kubernetes target and both Kafka client options")
         if args.in_cluster and not os.environ.get("KUBERNETES_SERVICE_HOST"):
             parser.error("--in-cluster requires a Kubernetes pod")
     else:
         if any(cdc_options) or args.kube_context or args.in_cluster:
-            parser.error("Kafka and Kubernetes options require --reset-cdc")
+            parser.error("Kafka and Kubernetes options require a CDC reset action")
 
     try:
         target = (
@@ -89,36 +98,48 @@ def main(argv: list[str] | None = None) -> int:
             if args.reset_cdc:
                 print(
                     "This also stops the Ampere CDC connector and permanently recreates "
-                    "the five data topics and their transaction topic. "
+                    "the nine data topics and their transaction topic. "
                     "Keep the generator and all readers paused until the reset finishes. "
                     "Raw readers require a new epoch and checkpoint."
                 )
-            if not args.confirm_reset:
-                try:
-                    answer = input("Continue? [y/N] ")
-                except EOFError, KeyboardInterrupt:
-                    answer = ""
-                if answer.strip().lower() != "y":
-                    print("Reset cancelled.")
-                    return 0
+        if preserve_source:
+            print(
+                f"Reset CDC for {url.database}.{target.schema_name} on {url.host}:{url.port or 5432}. "
+                "This replaces the CDC topics, connector offsets, and replication slot. "
+                "The existing PostgreSQL data will be snapshotted. "
+                "Keep all source writers and Raw readers paused until Raw has been reset."
+            )
+        if (args.reset or preserve_source) and not args.confirm_reset:
+            try:
+                answer = input("Continue? [y/N] ")
+            except EOFError, KeyboardInterrupt:
+                answer = ""
+            if answer.strip().lower() != "y":
+                print("Reset cancelled.")
+                return 0
 
         engine = create_engine(url)
         try:
-            bootstrap = PostgresBootstrap(engine)
-            if args.reset_cdc:
+            if reset_cdc:
                 kafka = KafkaAdmin(*cdc_options, timeout=120)
                 strimzi = StrimziAdmin(args.kube_context, NAMESPACE, timeout=30)
                 try:
                     cdc = CdcReset(args.kafka_broker, strimzi, kafka)
-                    cdc.preflight(engine, url, target.schema_name)
+                    cdc.preflight(engine, url, target.schema_name, preserve_source=preserve_source)
                     cdc.stop()
-                    result = bootstrap.run(target.schema_name, policy, reset=True, after_seed=rebind_publication)
-                    cdc.finish(engine)
+                    if not preserve_source:
+                        result = PostgresBootstrap(engine).run(
+                            target.schema_name, policy, reset=True, after_seed=rebind_publication
+                        )
+                    cdc.finish(engine, preserve_source=preserve_source)
                 finally:
                     strimzi.close()
-                print("CDC reset verified. The five data topics are empty and ready for the generator.")
+                if preserve_source:
+                    print("CDC reset verified. All nine topics contain the retained source snapshot.")
+                    return 0
+                print("CDC reset verified. The five fact topics are empty and ready for the generator.")
             else:
-                result = bootstrap.run(target.schema_name, policy, reset=args.reset)
+                result = PostgresBootstrap(engine).run(target.schema_name, policy, reset=args.reset)
         finally:
             engine.dispose()
     except YAMLError:

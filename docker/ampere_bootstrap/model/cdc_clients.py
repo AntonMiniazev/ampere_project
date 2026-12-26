@@ -9,6 +9,8 @@ from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 from kubernetes.config.config_exception import ConfigException
 
+from ampere_bootstrap.cdc_tables import RETENTION_GIB
+
 
 class StrimziAdmin:
     """Access selected Strimzi resources through the Kubernetes API."""
@@ -145,8 +147,19 @@ class KafkaAdmin:
         Args:
             topics: Exact names of the topics to create.
         """
-        config = {"cleanup.policy": "delete", "retention.ms": "604800000", "retention.bytes": "1073741824"}
-        requests = [NewTopic(name, num_partitions=1, replication_factor=1, config=config) for name in topics]
+        requests = [
+            NewTopic(
+                name,
+                num_partitions=1,
+                replication_factor=1,
+                config={
+                    "cleanup.policy": "delete",
+                    "retention.ms": "604800000",
+                    "retention.bytes": str(RETENTION_GIB.get(name.rsplit(".", 1)[-1], 1) * 1024**3),
+                },
+            )
+            for name in topics
+        ]
         for result in self._admin.create_topics(requests, request_timeout=self._timeout).values():
             result.result()
 
@@ -167,13 +180,20 @@ class KafkaAdmin:
 
     def end_offsets(self, topics: tuple[str, ...]) -> dict[str, int]:
         """Return end offsets for single-partition CDC topics."""
+        return self._offsets(topics, OffsetSpec.latest())
+
+    def start_offsets(self, topics: tuple[str, ...]) -> dict[str, int]:
+        """Return the earliest retained offset for each single-partition CDC topic."""
+        return self._offsets(topics, OffsetSpec.earliest())
+
+    def _offsets(self, topics: tuple[str, ...], offset: OffsetSpec) -> dict[str, int]:
         metadata = self.metadata().topics
 
         for name in topics:
             if name not in metadata or set(metadata[name].partitions) != {0}:
                 raise ValueError(f"Invalid CDC topic: {name}")
 
-        requests = {TopicPartition(name, 0): OffsetSpec.latest() for name in topics}
+        requests = {TopicPartition(name, 0): offset for name in topics}
 
         results = self._admin.list_offsets(
             requests,
