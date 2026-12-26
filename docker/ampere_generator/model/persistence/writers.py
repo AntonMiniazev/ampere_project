@@ -277,7 +277,11 @@ def _insert_with_ids(
         field.name for field in target.c if field.name != "id" and (not field.nullable or field.name in rows.columns)
     ]
     returned_columns = (target.c.id,) if capture is None else tuple(target.c)
-    statement = target.insert().returning(*returned_columns, sort_by_parameter_order=True)
+    statement = (
+        target.insert()
+        .returning(*returned_columns, sort_by_parameter_order=True)
+        .execution_options(insertmanyvalues_page_size=batch_size)
+    )
     for chunk in rows.iter_slices(batch_size):
         returned = connection.execute(statement, chunk.select(columns).to_dicts()).mappings().all()
         generated = [row["id"] for row in returned]

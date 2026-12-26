@@ -192,9 +192,7 @@ def resolve_range_plan(
         chunks = ()
         if expected_count <= (spec.end_date - spec.start_date).days:
             resume_from = spec.start_date + timedelta(days=expected_count)
-            chunks = tuple(
-                plan_chunks(spec, resume_from=resume_from, monthly_threshold_days=execution.monthly_threshold_days)
-            )
+            chunks = tuple(plan_chunks(spec, resume_from=resume_from, commit_weekday=execution.commit_weekday))
     return RangePlan(spec, root_seed, completed, chunks, ledger_head)
 
 
