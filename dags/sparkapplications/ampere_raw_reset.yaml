@@ -22,6 +22,8 @@ spec:
     spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
     spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
     spark.sql.catalog.iceberg_ampere_raw.type: rest
+    # Let Lakekeeper purge storage without a Spark scan of old snapshot manifests.
+    spark.sql.catalog.iceberg_ampere_raw.rest-catalog-purge: "true"
     spark.sql.catalog.iceberg_ampere_raw.uri: "{{ raw.lakekeeper_uri }}"
     spark.sql.catalog.iceberg_ampere_raw.warehouse: "ampere-raw"
     spark.sql.catalog.iceberg_ampere_raw.rest.auth.type: oauth2
