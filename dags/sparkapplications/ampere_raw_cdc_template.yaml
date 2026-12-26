@@ -24,6 +24,8 @@ spec:
     spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
     spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
     spark.dynamicAllocation.enabled: "false"
+    spark.log.level: "WARN"
+    spark.ui.showConsoleProgress: "false"
     spark.sql.shuffle.partitions: "4"
     spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
     spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
@@ -131,10 +133,10 @@ spec:
     labels:
       ampere.io/cdc-reader: spark
     instances: 2
-    cores: 1
-    coreRequest: "700m"
-    memory: "3072m"
-    memoryOverhead: "768m"
+    cores: {{ 2 if raw.profile == 'backfill' else 1 }}
+    coreRequest: "{{ '1500m' if raw.profile == 'backfill' else '700m' }}"
+    memory: "{{ '3840m' if raw.profile == 'backfill' else '3072m' }}"
+    memoryOverhead: "{{ '1024m' if raw.profile == 'backfill' else '768m' }}"
     nodeSelector:
       kubernetes.io/hostname: ampere-k8s-node4
     volumeMounts: [*ivyMount, *kafkaMount]
