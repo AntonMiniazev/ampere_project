@@ -186,7 +186,7 @@ class ExecutionConfig(BaseModel):
 
     monthly_threshold_days: Literal[30] = 30
     max_buffer_bytes: int = Field(default=805306368, gt=0, strict=True)
-    sql_batch_size: int = Field(default=256, gt=0, strict=True)
+    sql_batch_size: int = Field(default=1024, gt=0, strict=True)
 
 
 class GeneratorConfig(BaseModel):

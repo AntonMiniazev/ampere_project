@@ -12,6 +12,7 @@ from uuid import UUID
 
 import yaml
 from pydantic import ValidationError
+from psycopg import Error as PsycopgError
 from sqlalchemy.exc import SQLAlchemyError
 
 from ampere_generator.config import RuntimePolicy, load_runtime_policy
@@ -174,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 is_range=is_range,
                 force_inflation=args.inflation == "true",
             )
-        except SQLAlchemyError:
+        except (SQLAlchemyError, PsycopgError):
             parser.exit(1, "ampere_generator: PostgreSQL generation failed\n")
         except (ValueError, RuntimeError, OSError) as error:
             parser.exit(1, f"ampere_generator: {error}\n")

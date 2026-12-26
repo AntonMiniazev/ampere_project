@@ -12,6 +12,7 @@ def test_load_config_uses_default_order_policy():
     """The packaged YAML loads the legacy order and client defaults."""
     config = load_config()  # Exercise the real YAML loader.
 
+    assert config.execution.sql_batch_size == 1024
     assert config.orders.weekly_rate == 1.8
     assert config.orders.min_orders == 1
     assert config.orders.max_orders == 4

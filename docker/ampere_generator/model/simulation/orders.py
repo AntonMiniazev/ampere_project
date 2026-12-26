@@ -27,7 +27,7 @@ from ampere_generator.simulation.clients import simulate_client_day
 from ampere_generator.simulation.demand import generate_demand
 from ampere_generator.simulation.fulfillment import fulfill_store_day
 from ampere_generator.simulation.payments import advance_store_day_payments, payment_mutations
-from ampere_generator.simulation.tracking import DELIVERED, delivery_tracking_mutations
+from ampere_generator.simulation.tracking import ASSIGNED, DELIVERED, PICKED_UP, delivery_tracking_mutations
 from ampere_generator.utils.random import StoreDayRandomStreams
 
 
@@ -268,6 +268,9 @@ def _store_day_mutations(
     tracking = delivery_tracking_mutations(fulfillment.tracking_inserts, fulfillment.tracking_updates)
     on_delivery = pl.col("order_status_id") == status_ids["on delivery"]
     delivered = pl.col("order_status_id") == status_ids["delivered"]
+    # Fixed slots keep the same milestone aligned when a store skips a phase.
+    milestones = {m.rows["status"][0]: m for m in tracking}
+    payment_changes = {m.operation: m for m in payment_mutations(payments.payment_inserts, payments.payment_updates)}
     mutations = (
         Mutation("clients", Operation.UPDATE, churned),
         Mutation("clients", Operation.INSERT, acquired),
@@ -276,10 +279,16 @@ def _store_day_mutations(
         Mutation(
             "order_status_history", Operation.INSERT, fulfillment.status_events.filter(~(on_delivery | delivered))
         ),
-        *(mutation for mutation in tracking if mutation.rows["status"][0] != DELIVERED),
+        milestones.get(ASSIGNED),
+        milestones.get(PICKED_UP),
         Mutation("order_status_history", Operation.INSERT, fulfillment.status_events.filter(on_delivery)),
-        *(mutation for mutation in tracking if mutation.rows["status"][0] == DELIVERED),
+        milestones.get(DELIVERED),
         Mutation("order_status_history", Operation.INSERT, fulfillment.status_events.filter(delivered)),
-        *payment_mutations(payments.payment_inserts, payments.payment_updates),
+        payment_changes.get(Operation.INSERT),
+        payment_changes.get(Operation.UPDATE),
     )
-    return tuple(mutation for mutation in mutations if not mutation.rows.is_empty())
+    return tuple(
+        replace(mutation, phase=phase)
+        for phase, mutation in enumerate(mutations)
+        if mutation is not None and not mutation.rows.is_empty()
+    )
