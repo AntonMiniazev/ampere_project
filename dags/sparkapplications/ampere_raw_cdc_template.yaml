@@ -6,7 +6,7 @@ metadata:
 spec:
   type: Python
   mode: cluster
-  sparkVersion: "4.1.0"
+  sparkVersion: "4.1.4"
   image: "{{ params.image_override or ('ghcr.io/antonminiazev/ampere-raw:' ~ var.value.ampere_pipeline_image_tag) }}"
   imagePullSecrets: [ghcr-pull]
   mainApplicationFile: local:///opt/spark/app/ampere_raw/main.py
@@ -84,7 +84,7 @@ spec:
       - &ivyMount
         name: ivy-cache
         mountPath: /opt/spark/ampere-raw-jars
-        subPath: ampere-raw/spark-4.1.0-v1
+        subPath: ampere-raw/spark-4.1.4-v1
         readOnly: true
       - &kafkaMount {name: kafka-tls, mountPath: /etc/ampere-raw/kafka, readOnly: true}
       - {name: stream-settings, mountPath: /etc/ampere-raw/config, readOnly: true}

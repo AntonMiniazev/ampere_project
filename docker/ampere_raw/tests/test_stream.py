@@ -104,6 +104,11 @@ class RawStreamTests(unittest.TestCase):
             spec = yaml.safe_load(rendered)["spec"]
             self.assertEqual(spec["image"], override or "ghcr.io/antonminiazev/ampere-raw:v1.2.14")
             driver, executor = spec["driver"], spec["executor"]
+            self.assertEqual(spec["sparkVersion"], "4.1.4")
+            for role in (driver, executor):
+                ivy = next(mount for mount in role["volumeMounts"] if mount["name"] == "ivy-cache")
+                self.assertEqual(ivy["subPath"], "ampere-raw/spark-4.1.4-v1")
+                self.assertTrue(ivy["readOnly"])
             self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
             self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "1024m"))
             self.assertEqual(executor["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node4")

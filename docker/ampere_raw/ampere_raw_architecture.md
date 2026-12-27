@@ -170,7 +170,7 @@ In `ampere__source__generators__init`, select `ampere_raw` for Raw only or `sour
 
 ## 6. Runtime and placement
 
-Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.0 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. The load manifest mounts the dedicated directory `ampere-raw/spark-4.1.0-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache.sha256](ivy-cache.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
+Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.4 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. The load manifest mounts the dedicated directory `ampere-raw/spark-4.1.4-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache-4.1.4.sha256](ivy-cache-4.1.4.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
 
 The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py) renders [journal_to_raw_template.yaml](../../dags/sparkapplications/journal_to_raw_template.yaml) with [node 4 only](../../dags/utils/ampere_dag_config.py) and at most two executors. The load driver requires node3 and both executors require node4. Disable dynamic allocation. The Python bootstrap runs separately in a pod on node4.
 
@@ -207,9 +207,9 @@ Run a shadow Bronze through Gold comparison and verify Curie refresh compatibili
 
 ## 9. Technical references
 
-- [Spark JDBC](https://spark.apache.org/docs/4.1.0/sql-data-sources-jdbc.html) describes the input options.
+- [Spark JDBC](https://spark.apache.org/docs/4.1.4/sql-data-sources-jdbc.html) describes the input options.
 
-- [Spark Structured Streaming](https://spark.apache.org/docs/4.1.0/streaming/apis-on-dataframes-and-datasets.html) covers AvailableNow, checkpoint recovery and foreachBatch semantics.
-- [Spark Kafka integration](https://spark.apache.org/docs/4.1.0/streaming/structured-streaming-kafka-integration.html) covers starting offsets, data loss and input rate limits.
+- [Spark Structured Streaming](https://spark.apache.org/docs/4.1.4/streaming/apis-on-dataframes-and-datasets.html) covers AvailableNow, checkpoint recovery and foreachBatch semantics.
+- [Spark Kafka integration](https://spark.apache.org/docs/4.1.4/streaming/structured-streaming-kafka-integration.html) covers starting offsets, data loss and input rate limits.
 - [Iceberg Spark writes](https://iceberg.apache.org/docs/latest/spark-writes/) covers MERGE and the Spark extensions.
-- [Spark Avro](https://spark.apache.org/docs/4.1.0/sql-data-sources-avro.html) and the [Debezium PostgreSQL connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html) describe the wire and source semantics.
+- [Spark Avro](https://spark.apache.org/docs/4.1.4/sql-data-sources-avro.html) and the [Debezium PostgreSQL connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html) describe the wire and source semantics.
