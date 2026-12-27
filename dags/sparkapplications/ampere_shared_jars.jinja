@@ -1,0 +1,18 @@
+{# Pin filenames so new versions can coexist on the read-only ivy-cache PVC. #}
+{% set directory = "/opt/spark/shared-jars" %}
+{% set storage_jars = [
+    "iceberg-spark-runtime-4.1_2.13-1.12.0.jar",
+    "hadoop-aws-3.4.2.jar",
+    "bundle-2.29.52.jar",
+] %}
+{% set raw_jars = storage_jars + [
+    "spark-sql-kafka-0-10_2.13-4.1.4.jar",
+    "spark-token-provider-kafka-0-10_2.13-4.1.4.jar",
+    "kafka-clients-3.9.1.jar",
+    "commons-pool2-2.12.1.jar",
+    "spark-avro_2.13-4.1.4.jar",
+    "postgresql-42.7.3.jar",
+] %}
+{% macro classpath(jars) -%}
+{{ directory }}/{{ jars | join(":" ~ directory ~ "/") }}
+{%- endmacro %}

@@ -1,3 +1,4 @@
+{% import "ampere_shared_jars.jinja" as ivy %}
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
@@ -21,8 +22,8 @@ spec:
   restartPolicy:
     type: Never
   sparkConf:
-    spark.driver.extraClassPath: "/opt/spark/ampere-raw-jars/*"
-    spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.driver.extraClassPath: "{{ ivy.classpath(ivy.raw_jars) }}"
+    spark.executor.extraClassPath: "{{ ivy.classpath(ivy.raw_jars) }}"
     spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
     spark.dynamicAllocation.enabled: "false"
     spark.log.level: "WARN"
@@ -83,8 +84,8 @@ spec:
     volumeMounts:
       - &ivyMount
         name: ivy-cache
-        mountPath: /opt/spark/ampere-raw-jars
-        subPath: ampere-raw/spark-4.1.4-v1
+        mountPath: "{{ ivy.directory }}"
+        subPath: shared-jars
         readOnly: true
       - &kafkaMount {name: kafka-tls, mountPath: /etc/ampere-raw/kafka, readOnly: true}
       - {name: stream-settings, mountPath: /etc/ampere-raw/config, readOnly: true}

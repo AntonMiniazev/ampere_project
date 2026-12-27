@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Self
 
 from pyspark.sql import types as T
 
@@ -24,9 +25,10 @@ class TableSpec:
     kind: str
     keys: tuple[str, ...]
     fields: tuple[SourceField, ...]
+    month_column: str | None = None
 
     @classmethod
-    def from_table(cls, table: ResolvedTable) -> TableSpec:
+    def from_table(cls, table: ResolvedTable) -> Self:
         policy = table.ingestion
         if table.layer != "ampere_raw" or policy is None:
             raise ValueError("Expected an ampere_raw table")
@@ -40,7 +42,12 @@ class TableSpec:
             for column in table.columns
             if column["name"] in policy["business_columns"]
         )
-        return cls(table.name, policy["kind"], policy["entity_keys"], fields)
+        month_column = None
+        if table.partition_spec:
+            if len(table.partition_spec) != 1 or table.partition_spec[0]["transform"] != "months":
+                raise ValueError(f"Unsupported Raw partition spec for {table.name}")
+            month_column = table.partition_spec[0]["source"]
+        return cls(table.name, policy["kind"], policy["entity_keys"], fields, month_column)
 
     def business_schema(self) -> T.StructType:
         return T.StructType(

@@ -15,8 +15,11 @@ ENV HOME=/tmp \
 RUN uv venv --python 3.14 /opt/ampere-venv \
     && uv pip install --no-cache --python "$PYSPARK_PYTHON" pyyaml==6.0.4
 
-# spark-submit provides PySpark and Py4J. Both roles mount the versioned Ivy cache.
+# spark-submit provides PySpark and Py4J. Both roles mount shared-jars from ivy-cache.
 WORKDIR /opt/spark/app
+COPY docker/ampere_raw/logging/hadoop.properties ./logging/
+ENV LOG4J_CONFIGURATION_FILE=classpath:org/apache/spark/log4j2-defaults.properties,file:///opt/spark/app/logging/hadoop.properties
+
 COPY tools/__init__.py ./tools/
 COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
 COPY tools/contracts/spark_conformance.py ./tools/contracts/

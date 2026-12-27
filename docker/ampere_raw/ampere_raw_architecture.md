@@ -68,6 +68,8 @@ Registry compatibility controls what producers can register. Ampere separately c
 4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. There is no business-date filter, generator dependency, polling loop or manually chosen PostgreSQL WAL fence.
 5. For example, if the next offset is 100 and a partition's available end is 135, Spark drains [100,135) over one or more triggers. The next invocation starts at 135 after success. Positions in different partitions are independent. Gaps and tombstones make offset differences unsuitable as business row counts.
 
+The driver logs the table, Spark batch ID, batch count for this run and elapsed seconds after each successful CDC write. Spark commits its checkpoint after the callback returns. Use checkpoint commits to confirm durable progress. Logging adds no row count or extra Spark action.
+
 ### Application configuration
 
 [config.py](config.py) loads the packaged YAML and applies optional overrides one setting at a time. Unknown sections, unknown keys and invalid limits fail at startup. Keep UTC, earliest initial offsets and data-loss detection enabled. The application always uses AvailableNow.
@@ -117,13 +119,17 @@ Use Debezium `decimal.handling.mode=precise` and `time.precision.mode=connect`. 
 | `_event_id` | Within one table and source generation, use operation and physical key plus source LSN, transaction ID and total order for live events. An initial read uses the physical key and `r`. Keep transaction metadata enabled. |
 | `_source_order` | First observed Kafka offset padded to 20 digits for lexical ordering per physical key. Require stable key serialization, partition count and routing for the generation. Never compare offsets across partitions. |
 
-Use `foreachBatch` because the writer schema can vary by record. Persist the input while discovering schemas and merging one table. Release it in a finally block. Collect only topic names and bounded schema metadata on the driver. Keep business data distributed.
+Use `foreachBatch` because the writer schema can vary by record. Persist the input while discovering schemas and merging one table. Release it in a finally block. Collect only topic names, bounded schema metadata and distinct month boundaries on the driver. Keep business rows distributed.
 
 Within each micro-batch, discover the Avro writer versions, decode records by writer schema, and use an insert-only Iceberg `MERGE` on the stable event ID. A retry can replay a batch that committed to Iceberg before Spark recorded completion. Identical IDs are skipped. An invalid or incompatible record fails the batch.
 
 When returning from native append, seed each table with append progress from its last committed offsets using a separate checkpoint under `tables/merge/<table>`. A table without a committed append batch can use its original MERGE checkpoint. Preserve the existing tables and both checkpoint layouts. Existing duplicate deliveries from native append stay in the table; MERGE prevents inserting them again.
 
-Weekly housekeeping runs a separate task under the Raw mutation pool. It uses Iceberg bin-pack compaction with a 64 MiB target on the unpartitioned tables and can rewrite manifests. It preserves Raw snapshots for recovery and future readers.
+Bootstrap creates hidden monthly partitions on `orders.order_date`, `order_product.order_date`, `order_status_history.status_datetime`, `payments.payment_date` and `delivery_tracking.assigned_at`. The remaining eleven tables are unpartitioned. Rebuild Raw from a coordinated CDC snapshot when adopting this layout.
+
+For these five tables, cache the deduplicated batch and add one half-open target date range per affected month to the event-ID match. The generator preserves order, transition and assignment dates for each key. WAL event IDs identify individual changes even when a payment settles in a later month. Payment snapshot IDs identify keys only, so any payment snapshot, missing partition value or batch spanning more than 24 months uses the full event-ID lookup. Keep snapshot dates stable within a capture generation or use the full lookup for that table.
+
+Weekly housekeeping runs under the Raw mutation pool. It evaluates bin-pack compaction per partition at three files for monthly tables and five files for unpartitioned tables, with a 64 MiB target. It can rewrite manifests and preserves Raw snapshots.
 
 Each Iceberg commit is visible separately. A large generator transaction can span many micro-batches, tables or runs. Waiting for Debezium END inside a batch could permanently block progress. Use the local transaction audit only over a complete diagnostic window. It runs outside the image. If downstream needs a transaction-consistent view, require a separate completeness check before exposing that view. A checkpoint alone cannot provide cross-table atomicity.
 
@@ -168,7 +174,7 @@ In `ampere__source__generators__init`, select `ampere_raw` for Raw only or `sour
 
 ## 6. Runtime and placement
 
-Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.4 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. The load manifest mounts the dedicated directory `ampere-raw/spark-4.1.4-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache-4.1.4.sha256](ivy-cache-4.1.4.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
+Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.4 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. Raw and weekly housekeeping mount `shared-jars/` from the `ivy-cache` PVC read-only on drivers and executors. The [shared classpaths](../../dags/sparkapplications/ampere_shared_jars.jinja) select nine JARs for Raw and three for housekeeping. Spark supplies PySpark and Py4J. Ask Bohr to stage new filenames alongside existing dependencies before updating the classpaths. Retain old files until all dependent workloads have migrated. Both housekeeping tasks use the same `ampere-raw` release as ingestion. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
 
 The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py) renders [journal_to_raw_template.yaml](../../dags/sparkapplications/journal_to_raw_template.yaml) with [node 4 only](../../dags/utils/ampere_dag_config.py) and at most two executors. The load driver requires node3 and both executors require node4. Disable dynamic allocation. The Python bootstrap runs separately in a pod on node4.
 

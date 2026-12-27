@@ -39,15 +39,43 @@ def raw_events(events: DataFrame, spec: TableSpec) -> DataFrame:
     return rows.groupBy("_event_id").agg(F.min_by(F.struct("*"), "_source_order").alias("event")).select("event.*")
 
 
+def month_predicate(rows: DataFrame, spec: TableSpec) -> str:
+    """Restrict the target to complete calendar months when replay preserves them."""
+    column = spec.month_column
+    if not column:
+        return ""
+    month = F.trunc(F.col(column), "month")
+    # Payment settlement can move a key-only snapshot ID to another month.
+    if spec.name == "payments":
+        month = F.when(F.col("_op") != "r", month)
+    # Bound driver metadata and SQL size even on an unordered initial snapshot.
+    months = rows.select(month.alias("start")).distinct().limit(25).collect()
+    if not months or len(months) > 24 or any(row.start is None for row in months):
+        return ""
+    field = f"target.`{column}`"
+    ranges = []
+    for start in sorted(row.start for row in months):
+        date = f"DATE '{start.isoformat()}'"
+        ranges.append(f"({field} >= {date} AND {field} < add_months({date}, 1))")
+    return " AND (" + " OR ".join(ranges) + ")"
+
+
 def merge_events(events: DataFrame, spec: TableSpec, target: IcebergConfig) -> None:
-    """Insert missing events into the pre-created table before Spark commits progress."""
+    """Insert missing events before Spark commits progress, sharing decoded rows across actions."""
     rows = raw_events(events, spec)
-    events.sparkSession.sql(
-        f"""MERGE INTO `{target.catalog}`.`{target.namespace}`.`{spec.name}` AS target
-            USING {{rows}} AS source ON target._event_id = source._event_id
-            WHEN NOT MATCHED THEN INSERT *""",
-        rows=rows,
-    )
+    if spec.month_column:
+        rows.persist()
+    try:
+        predicate = month_predicate(rows, spec)
+        events.sparkSession.sql(
+            f"""MERGE INTO `{target.catalog}`.`{target.namespace}`.`{spec.name}` AS target
+                USING {{rows}} AS source ON target._event_id = source._event_id{predicate}
+                WHEN NOT MATCHED THEN INSERT *""",
+            rows=rows,
+        )
+    finally:
+        if spec.month_column:
+            rows.unpersist(blocking=True)
 
 
 def snapshot_events(current: DataFrame, history: DataFrame, spec: TableSpec, observed_at: str) -> DataFrame:

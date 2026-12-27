@@ -7369,7 +7369,16 @@
             ],
             "profile": {
               "physical_layout": {
-                "profile": "ampere_raw_events"
+                "profile": "ampere_raw_events",
+                "partition_spec": [
+                  {
+                    "transform": "months",
+                    "source": "order_date"
+                  }
+                ]
+              },
+              "maintenance": {
+                "min_input_files": 3
               }
             },
             "ingestion": {
@@ -7442,7 +7451,16 @@
             ],
             "profile": {
               "physical_layout": {
-                "profile": "ampere_raw_events"
+                "profile": "ampere_raw_events",
+                "partition_spec": [
+                  {
+                    "transform": "months",
+                    "source": "order_date"
+                  }
+                ]
+              },
+              "maintenance": {
+                "min_input_files": 3
               }
             },
             "ingestion": {
@@ -7502,7 +7520,16 @@
             ],
             "profile": {
               "physical_layout": {
-                "profile": "ampere_raw_events"
+                "profile": "ampere_raw_events",
+                "partition_spec": [
+                  {
+                    "transform": "months",
+                    "source": "status_datetime"
+                  }
+                ]
+              },
+              "maintenance": {
+                "min_input_files": 3
               }
             },
             "ingestion": {
@@ -7576,7 +7603,16 @@
             ],
             "profile": {
               "physical_layout": {
-                "profile": "ampere_raw_events"
+                "profile": "ampere_raw_events",
+                "partition_spec": [
+                  {
+                    "transform": "months",
+                    "source": "payment_date"
+                  }
+                ]
+              },
+              "maintenance": {
+                "min_input_files": 3
               }
             },
             "ingestion": {
@@ -7656,7 +7692,16 @@
             ],
             "profile": {
               "physical_layout": {
-                "profile": "ampere_raw_events"
+                "profile": "ampere_raw_events",
+                "partition_spec": [
+                  {
+                    "transform": "months",
+                    "source": "assigned_at"
+                  }
+                ]
+              },
+              "maintenance": {
+                "min_input_files": 3
               }
             },
             "ingestion": {

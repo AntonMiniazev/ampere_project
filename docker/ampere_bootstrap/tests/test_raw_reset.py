@@ -12,6 +12,23 @@ from ampere_bootstrap import raw_reset
 from ampere_bootstrap.iceberg import definition, ensure_table
 
 
+def test_raw_monthly_layout_and_compaction():
+    monthly = {
+        "orders": "order_date",
+        "order_product": "order_date",
+        "order_status_history": "status_datetime",
+        "payments": "payment_date",
+        "delivery_tracking": "assigned_at",
+    }
+    for table in load_contract().layer_tables("ampere_raw"):
+        plan = definition(table)
+        fields = plan["partition_spec"].fields
+        expected = [(monthly[table.name], "month")] if table.name in monthly else []
+        assert [(plan["schema"].find_field(f.source_id).name, str(f.transform)) for f in fields] == expected
+        assert table.maintenance["min_input_files"] == (3 if expected else 5)
+        assert table.maintenance["data_compaction"] == "conditional_binpack"
+
+
 def test_repeated_contract_initialization(tmp_path):
     catalog = InMemoryCatalog(
         "local", warehouse=tmp_path.as_uri(), **{"py-io-impl": "pyiceberg.io.fsspec.FsspecFileIO"}
