@@ -7832,8 +7832,14 @@
         "ampere_raw_events": {
           "format_version": 2,
           "write": {
-            "mode": "merge",
+            "mode": "append",
             "distribution": "none"
+          },
+          "maintenance": {
+            "data_compaction": "conditional_binpack",
+            "min_input_files": 5,
+            "rewrite_manifests": "on_threshold",
+            "manifest_count_threshold": 100
           }
         }
       },

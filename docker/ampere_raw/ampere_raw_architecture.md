@@ -8,7 +8,7 @@ ampere_db.ampere_source
   │                                                  ↓
   │            Apicurio writer schemas → Spark AvailableNow ↔ MinIO checkpoint
   │                                                  ↓
-  │                                     foreachBatch → typed Iceberg MERGE
+  │                                     typed stream → native Iceberg append
   └─ 7 tables → Spark JDBC full table reads → typed Iceberg changes
                                                        ↓
                                 Lakekeeper / iceberg_ampere_raw.ampere_raw
@@ -93,17 +93,15 @@ kafka:
   max_records_per_partition: 5000
 ```
 
-Trigger `ampere__raw__source_to_iceberg__backfill` after historical generation and `ampere__raw__source_to_iceberg__daily` after daily generation. Both are manual and reuse the same checkpoints. The backfill profile uses the `backfill` section for both Kafka limits. Daily uses the `kafka` section. The profile changes throughput only. Neither profile filters by date or resets data.
+Trigger `ampere__raw__source_to_iceberg` after either historical or daily generation. Every invocation drains the Kafka offsets available to each query from its existing checkpoint, then observes the JDBC dictionaries. Use `kafka` for both limits.
 
 | YAML setting | Initial value | Scope |
 | --- | ---: | --- |
-| `kafka.max_offsets_per_trigger` | 50,000 | Kafka `maxOffsetsPerTrigger` across the entire query, distributed among active topic partitions |
+| `kafka.max_offsets_per_trigger` | 80,000 | Kafka `maxOffsetsPerTrigger` across the entire query, distributed among active topic partitions |
 | `kafka.max_records_per_partition` | 5,000 | Kafka `maxRecordsPerPartition` splits a large Kafka partition into smaller Spark input tasks |
-| backfill.max_offsets_per_trigger | 50,000 | Per backfill query |
-| backfill.max_records_per_partition | 5,000 | Per backfill input task |
 | `registry.max_schema_ids` | 64 | Upper bound on distinct Avro key and value IDs per micro-batch |
 
-These are initial tuning values. Kafka allocates offsets proportionally with rounding. Neither setting limits bytes, decoded size, Iceberg target scans or shuffle memory. For memory pressure within one task, reduce records per partition. For large cached batches, reduce offsets per trigger. Inspect executor peak memory, spill, driver memory, processing time, file growth and Kafka lag on representative backfills. Smaller triggers increase merge frequency. Keep enough retention to finish and recover.
+These are initial tuning values. Kafka allocates offsets proportionally with rounding. Neither setting limits bytes, decoded size, Iceberg target scans or shuffle memory. For memory pressure within one task, reduce records per partition. For large micro-batches, reduce offsets per trigger. Inspect executor peak memory, spill, driver memory, processing time, file growth and Kafka lag on representative backfills. Smaller triggers increase commit frequency. Keep enough retention to finish and recover.
 
 ## 4. Typed writes and recovery
 
@@ -121,7 +119,13 @@ Use Debezium `decimal.handling.mode=precise` and `time.precision.mode=connect`. 
 
 Use `foreachBatch` because the writer schema can vary by record. Persist the input while discovering schemas and merging one table. Release it in a finally block. Collect only topic names and bounded schema metadata on the driver. Keep business data distributed.
 
-Spark can invoke a batch again after failure. Keep the first offset for each event ID in the batch. Use an insert-only Iceberg `MERGE` on that ID. If orders committed before payments failed, a retry skips existing orders and inserts missing payments. Let the exception reach Spark so it can retry from the checkpoint on restart. Never collapse distinct changes by business key. Validate stable source IDs under connector redelivery before rollout.
+Spark writes the projected stream through Iceberg’s append sink. Iceberg records the query and epoch in its snapshot summary and skips an already committed epoch after a retry. Registry versions are loaded when each topic starts. An unknown or incompatible writer version fails the query if encountered, preserving its checkpoint for retry.
+
+Raw can contain multiple deliveries of the same source event. Preserve the stable `_event_id` and Kafka-derived `_source_order`. A future v2 Bronze reader must use the first delivery of an event across runs or guard each entity with its original source version, including deletes. Keep the legacy Bronze pipeline on its own Raw tables.
+
+The one-time migration starts each native query from the final fully committed Kafka offsets in its earlier MERGE checkpoint. Its new checkpoint sits under `tables/native/<table>`. Complete any outstanding MERGE batch before switching writers. After the native query establishes its Kafka starting offset, use its checkpoint for every retry.
+
+Weekly housekeeping runs a separate task under the Raw mutation pool. It uses Iceberg bin-pack compaction with a 64 MiB target on the unpartitioned tables and can rewrite manifests. It preserves Raw snapshots for sink retries and future readers.
 
 Each Iceberg commit is visible separately. A large generator transaction can span many micro-batches, tables or runs. Waiting for Debezium END inside a batch could permanently block progress. Use the local transaction audit only over a complete diagnostic window. It runs outside the image. If downstream needs a transaction-consistent view, require a separate completeness check before exposing that view. A checkpoint alone cannot provide cross-table atomicity.
 
@@ -166,17 +170,16 @@ In `ampere__source__generators__init`, select `ampere_raw` for Raw only or `sour
 
 ## 6. Runtime and placement
 
-Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.0 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. The load manifest mounts the dedicated directory `ampere-raw/spark-4.1.0-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache.sha256](ivy-cache.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and point `ampere_raw_image` and `ampere_bootstrap_image` at the released images. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
+Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.0 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. The load manifest mounts the dedicated directory `ampere-raw/spark-4.1.0-v1` from the `ivy-cache` PVC read-only on both roles. Populate it with exactly the nine JARs in [ivy-cache.sha256](ivy-cache.sha256) and verify their checksums. Spark supplies PySpark and Py4J. Do not replace dependencies during a run. Publish dependency upgrades under a new directory. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
 
 The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py) renders [journal_to_raw_template.yaml](../../dags/sparkapplications/journal_to_raw_template.yaml) with [node 4 only](../../dags/utils/ampere_dag_config.py) and at most two executors. The load driver requires node3 and both executors require node4. Disable dynamic allocation. The Python bootstrap runs separately in a pod on node4.
 
 | Role | Count | Cores / CPU request | JVM memory + overhead |
 | --- | ---: | --- | --- |
 | Driver | 1 | 1 / 400m | 2048m + 512m |
-| Daily executor | 2 | 1 / 700m each | 3072m + 768m each |
-| Backfill executor | 2 | 2 / 1500m each | 3840m + 1024m each |
+| Executor | 2 | 2 / 1500m each | 3840m + 1024m each |
 
-Reserve 2,560 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for backfill or 7,680 MiB and 1,400m for daily. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
+Reserve 2,560 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for the loader. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
 
 - Kafka uses `ampere-cdc-kafka-bootstrap.ampere.svc:9094`, mTLS and group prefix `ampere-source-spark-`. Mount a projected volume on both roles. Use `ca.crt` from `ampere-cdc-cluster-ca-cert` for broker trust and `user.p12` with `user.password` from `ampere-source-spark` for client authentication. The driver reads the password from the mounted file. Label both driver and executor pods `ampere.io/cdc-reader: spark` so the Kafka and Registry NetworkPolicies allow traffic from the Raw application. Local Spark Connect checks can still use the existing combined PEM.
 - Read Apicurio on the driver via `https://apicurio-registry.ampere.svc:8443/apis/registry/v3` with trusted CA and reader credentials. Windows exploration uses `https://apicurio.local/apis/registry/v3` and the ignored root environment file. Keep credentials in approved Secret references.

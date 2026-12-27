@@ -1,7 +1,7 @@
 """Load immutable Raw settings from packaged YAML and an optional partial overlay."""
 
 import re
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, fields
 from importlib.resources import files
 from pathlib import Path
 
@@ -20,12 +20,6 @@ class KafkaConfig:
     group_id_prefix: str
     starting_offsets: str
     fail_on_data_loss: bool
-    max_offsets_per_trigger: int
-    max_records_per_partition: int
-
-
-@dataclass(frozen=True, slots=True)
-class BackfillConfig:
     max_offsets_per_trigger: int
     max_records_per_partition: int
 
@@ -60,7 +54,6 @@ class RawConfig:
 
     spark: SparkConfig
     kafka: KafkaConfig
-    backfill: BackfillConfig
     registry: RegistryConfig
     postgresql: PostgresConfig
     iceberg: IcebergConfig
@@ -95,7 +88,7 @@ class RawConfig:
             raise ValueError("Raw requires earliest offsets and data loss detection")
 
 
-def load_config(overlay: Path | None = None, *, profile: str = "daily") -> RawConfig:
+def load_config(overlay: Path | None = None) -> RawConfig:
     """Override individual settings and reject unknown sections or keys."""
     defaults = files("ampere_raw.configs").joinpath("default.yaml")
     values = yaml.safe_load(defaults.read_text(encoding="utf-8"))
@@ -109,16 +102,4 @@ def load_config(overlay: Path | None = None, *, profile: str = "daily") -> RawCo
             if unknown := settings.keys() - values[section].keys():
                 raise ValueError(f"Unknown settings in {section}: {unknown}")
             values[section].update(settings)
-    config = RawConfig(**{field.name: field.type(**values[field.name]) for field in fields(RawConfig)})
-    if profile == "daily":
-        return config
-    if profile != "backfill":
-        raise ValueError(f"Invalid Raw profile: {profile}")
-    return replace(
-        config,
-        kafka=replace(
-            config.kafka,
-            max_offsets_per_trigger=config.backfill.max_offsets_per_trigger,
-            max_records_per_partition=config.backfill.max_records_per_partition,
-        ),
-    )
+    return RawConfig(**{field.name: field.type(**values[field.name]) for field in fields(RawConfig)})

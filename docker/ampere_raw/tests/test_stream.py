@@ -32,10 +32,15 @@ class RawStreamTests(unittest.TestCase):
         source.options.return_value = source
         frame = source.load.return_value.select.return_value
         writer = frame.writeStream
-        for method in (writer.queryName, writer.option, writer.trigger, writer.foreachBatch):
+        for method in (writer.queryName, writer.option, writer.trigger, writer.format, writer.outputMode):
             method.return_value = writer
 
-        run_stream(KafkaReader(spark, {}), MagicMock(), config, CHECKPOINT)
+        with (
+            patch("ampere_raw.main.cutover_offsets", return_value=None),
+            patch("ampere_raw.main.project_stream", return_value=frame),
+            patch("ampere_raw.main.raw_events", return_value=frame),
+        ):
+            run_stream(KafkaReader(spark, {}), MagicMock(), config, CHECKPOINT)
 
         self.assertEqual(spark.readStream.format.call_count, len(TABLES))
         calls = [c.kwargs for c in source.options.call_args_list if "subscribe" in c.kwargs]
@@ -49,31 +54,15 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(options["maxRecordsPerPartition"], "51")
             self.assertEqual(options["startingOffsets"], "earliest")
             self.assertEqual(options["failOnDataLoss"], "true")
-            self.assertEqual(checkpoint.args, ("checkpointLocation", f"{CHECKPOINT}/{name}"))
+            self.assertEqual(checkpoint.args, ("checkpointLocation", f"{CHECKPOINT}/native/{name}"))
             self.assertEqual(query.args, (f"test_query_{name}",))
-        self.assertEqual(writer.start.return_value.awaitTermination.call_count, len(TABLES))
+        self.assertEqual(writer.toTable.return_value.awaitTermination.call_count, len(TABLES))
         self.assertEqual([c.kwargs for c in writer.trigger.call_args_list], [{"availableNow": True}] * len(TABLES))
 
-        # A failed table write must escape the callback so Spark can replay the batch.
-        batch = MagicMock()
-        with (
-            patch("ampere_raw.main.decode_batch", return_value=[(MagicMock(), MagicMock())]),
-            patch("ampere_raw.main.merge_events", side_effect=RuntimeError("write failed")),
-            self.assertRaisesRegex(RuntimeError, "write failed"),
-        ):
-            writer.foreachBatch.call_args.args[0](batch, 1)
-        batch.unpersist.assert_called_once()
-
-    def test_profile_overlay_only_changes_selected_input_limits(self):
-        with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "stream.yaml"
-            path.write_text("backfill:\n  max_offsets_per_trigger: 12000\n", encoding="utf-8")
-            backfill = load_config(path, profile="backfill")
-            daily = load_config(path, profile="daily")
-        self.assertEqual(backfill.kafka.max_offsets_per_trigger, 12000)
-        self.assertEqual(daily.kafka.max_offsets_per_trigger, 50000)
-        self.assertEqual(daily.iceberg, backfill.iceberg)
-        self.assertEqual(daily.source_prefix, backfill.source_prefix)
+        self.assertEqual(
+            [call.args for call in writer.toTable.call_args_list],
+            [(f"`iceberg_ampere_raw`.`ampere_raw`.`{name}`",) for name in names],
+        )
 
     def test_reject_invalid_limits_and_missing_checkpoint_prefix(self):
         config = load_config()
@@ -105,14 +94,10 @@ class RawStreamTests(unittest.TestCase):
     def test_required_placement_on_both_roles(self):
         template = Path(__file__).resolve().parents[3] / "dags/sparkapplications/ampere_raw_cdc_template.yaml"
         render = Environment(autoescape=False).from_string(template.read_text(encoding="utf-8"))
-        for profile, cores, cpu, heap, overhead in (
-            ("daily", 1, "700m", "3072m", "768m"),
-            ("backfill", 2, "1500m", "3840m", "1024m"),
-        ):
-            candidate = f"ghcr.io/antonminiazev/ampere-raw@sha256:{'a' * 64}"
-            override = candidate if profile == "backfill" else None
+        candidate = f"ghcr.io/antonminiazev/ampere-raw@sha256:{'a' * 64}"
+        for override in (None, candidate):
             rendered = render.render(
-                raw={"profile": profile},
+                raw={},
                 params={"image_override": override},
                 var={"value": {"ampere_pipeline_image_tag": "v1.2.14"}},
             )
@@ -122,9 +107,9 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
             self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "512m"))
             self.assertEqual(executor["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node4")
-            self.assertEqual((executor["memory"], executor["memoryOverhead"]), (heap, overhead))
-            self.assertEqual((executor["cores"], executor["coreRequest"]), (cores, cpu))
+            self.assertEqual((executor["memory"], executor["memoryOverhead"]), ("3840m", "1024m"))
+            self.assertEqual((executor["cores"], executor["coreRequest"]), (2, "1500m"))
             self.assertEqual(executor["instances"], 2)
             self.assertEqual(spec["sparkConf"]["spark.dynamicAllocation.enabled"], "false")
             self.assertEqual(spec["sparkConf"]["spark.log.level"], "WARN")
-            self.assertEqual(load_config(profile=profile).kafka.max_offsets_per_trigger, 50000)
+            self.assertEqual(load_config().kafka.max_offsets_per_trigger, 80000)

@@ -1,7 +1,7 @@
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
-  name: ampere-raw-cdc-{{ raw.run_suffix }}
+  name: ampere-raw-cdc
   namespace: "{{ raw.namespace }}"
 spec:
   type: Python
@@ -11,8 +11,9 @@ spec:
   imagePullSecrets: [ghcr-pull]
   mainApplicationFile: local:///opt/spark/app/ampere_raw/main.py
   arguments:
+    # Keep this argument while v1.2.15 can still be selected.
     - --profile
-    - "{{ raw.profile }}"
+    - backfill
     - --checkpoint
     - "{{ raw.checkpoint }}"
     - --config
@@ -133,10 +134,10 @@ spec:
     labels:
       ampere.io/cdc-reader: spark
     instances: 2
-    cores: {{ 2 if raw.profile == 'backfill' else 1 }}
-    coreRequest: "{{ '1500m' if raw.profile == 'backfill' else '700m' }}"
-    memory: "{{ '3840m' if raw.profile == 'backfill' else '3072m' }}"
-    memoryOverhead: "{{ '1024m' if raw.profile == 'backfill' else '768m' }}"
+    cores: 2
+    coreRequest: "1500m"
+    memory: "3840m"
+    memoryOverhead: "1024m"
     nodeSelector:
       kubernetes.io/hostname: ampere-k8s-node4
     volumeMounts: [*ivyMount, *kafkaMount]
