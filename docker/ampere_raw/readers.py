@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 from urllib.request import OpenerDirector, Request, build_opener
 
 from pyspark.sql import DataFrame, SparkSession
@@ -31,7 +32,7 @@ class RegistryClient:
         self._cached_writer_schema = lru_cache(maxsize=128)(self._fetch_writer_schema)
 
     @classmethod
-    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> "RegistryClient":
+    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> Self:
         """Send reader credentials only to the requested HTTPS endpoint."""
         if not api_base.startswith("https://"):
             raise ValueError("Registry credentials require HTTPS")

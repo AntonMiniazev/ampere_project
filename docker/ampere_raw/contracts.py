@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
+from typing import Self
 
 from pyspark.sql import types as T
 
@@ -27,7 +28,7 @@ class TableSpec:
     month_column: str | None = None
 
     @classmethod
-    def from_table(cls, table: ResolvedTable) -> "TableSpec":
+    def from_table(cls, table: ResolvedTable) -> Self:
         policy = table.ingestion
         if table.layer != "ampere_raw" or policy is None:
             raise ValueError("Expected an ampere_raw table")
