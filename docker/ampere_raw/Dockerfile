@@ -1,6 +1,6 @@
 # Build from the repository root. SparkApplication uses the inherited Spark entrypoint
 # and mainApplicationFile: local:///opt/spark/app/ampere_raw/main.py
-FROM apache/spark:4.1.0
+FROM apache/spark:4.1.4
 
 USER root
 COPY --from=ghcr.io/astral-sh/uv:0.13.0 /uv /bin/uv
@@ -28,5 +28,5 @@ USER 185
 RUN PYTHONPATH="$PYTHONPATH:/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip" python -B -c "import iceberg_maintenance, ampere_raw.main, ampere_raw.contracts, pyspark; \
     from ampere_raw.config import load_config; \
     from tools.contracts.ampere_contract import load_contract; \
-    assert pyspark.__version__ == '4.1.0'; \
+    assert pyspark.__version__ == '4.1.4'; \
     load_config(); load_contract().table('ampere_raw', 'delivery_tracking')"
