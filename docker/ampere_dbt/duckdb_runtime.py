@@ -35,10 +35,14 @@ def runtime_settings(workspace: Path) -> dict[str, object]:
     max_temp_size = os.getenv("DUCKDB_MAX_TEMP_DIRECTORY_SIZE", "").strip()
     if max_temp_size:
         settings["max_temp_directory_size"] = max_temp_size
-    ca_file = os.getenv("DUCKDB_CA_CERT_FILE", "").strip()
-    if ca_file:
-        if not Path(ca_file).is_file():
-            raise ValueError(f"DUCKDB_CA_CERT_FILE does not exist: {ca_file}")
-        settings["ca_cert_file"] = ca_file
-        settings["enable_server_cert_verification"] = True
     return settings
+
+
+def httpfs_settings() -> dict[str, str | bool]:
+    """Return TLS settings registered by the httpfs extension."""
+    ca_file = os.getenv("DUCKDB_CA_CERT_FILE", "").strip()
+    if not ca_file:
+        return {}
+    if not Path(ca_file).is_file():
+        raise ValueError(f"DUCKDB_CA_CERT_FILE does not exist: {ca_file}")
+    return {"ca_cert_file": ca_file, "enable_server_cert_verification": True}

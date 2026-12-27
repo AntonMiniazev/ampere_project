@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import duckdb
 import yaml
 
-from duckdb_runtime import runtime_settings
+from duckdb_runtime import httpfs_settings, runtime_settings
 from tools.contracts.ampere_contract import load_contract
 
 CONTRACT = load_contract()
@@ -36,10 +36,14 @@ def literal(value: str) -> str:
 
 def connect(workspace: Path) -> duckdb.DuckDBPyConnection:
     """Open DuckDB with preinstalled, version-matched extensions."""
+    tls = httpfs_settings()
     con = duckdb.connect(str(workspace), config=runtime_settings(workspace))
     try:
         for extension in EXTENSIONS:
             con.execute(f"LOAD {extension}")
+        # httpfs registers its TLS options only after loading.
+        for key, value in tls.items():
+            con.execute(f"SET {key} = ?", [value])
     except Exception:
         con.close()
         raise
@@ -142,7 +146,7 @@ def write_profile(workspace: Path, upstream: str, layer: str, profile_dir: Path)
                     "schema": "main",
                     "threads": int(os.getenv("DBT_THREADS", "1")),
                     "extensions": list(EXTENSIONS),
-                    "settings": runtime_settings(workspace),
+                    "settings": {**runtime_settings(workspace), **httpfs_settings()},
                     "attach": [
                         {"path": warehouse(upstream), "alias": "published_input", "type": "iceberg"},
                         {"path": str(workspace.parent / "pinned.duckdb"), "alias": f"iceberg_{upstream}"},
