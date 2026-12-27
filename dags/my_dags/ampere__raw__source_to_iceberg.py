@@ -1,4 +1,4 @@
-"""Airflow DAG to drain available Source to Raw changes on demand."""
+"""Drain available Source to Raw changes after daily generation or on demand."""
 
 from utils.ampere_raw_dag import build_raw_dag
 

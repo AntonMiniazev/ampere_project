@@ -22,7 +22,7 @@ flowchart TD
     D_AMPERE__RAW__SOURCE_TO_ICEBERG["raw<br/>source_to_iceberg<br/>schedule: manual / triggered"]
     D_AMPERE__RAW_LANDING__POSTGRES_TO_LANDING__DAILY["raw_landing<br/>postgres_to_landing<br/>daily<br/>schedule: manual / triggered"]
     D_AMPERE__SOURCE__GENERATORS__BACKFILL["source<br/>generators<br/>backfill<br/>schedule: manual / triggered"]
-    D_AMPERE__SOURCE__GENERATORS__DAILY["source<br/>generators<br/>daily<br/>schedule: manual / triggered"]
+    D_AMPERE__SOURCE__GENERATORS__DAILY["source<br/>generators<br/>daily<br/>schedule: 15 4 * * *"]
     D_AMPERE__SOURCE__GENERATORS__INIT["source<br/>generators<br/>init<br/>schedule: manual / triggered"]
 
     START --> D_AMPERE__PRE_RAW__GENERATORS__DAILY
@@ -32,6 +32,7 @@ flowchart TD
     D_AMPERE__ICEBERG__SILVER__DBT_DUCKDB__DAILY -->|"upstream success; does not wait"| D_AMPERE__ICEBERG__GOLD__DBT_DUCKDB__DAILY
     D_AMPERE__PRE_RAW__GENERATORS__DAILY -->|"upstream success; does not wait"| D_AMPERE__RAW_LANDING__POSTGRES_TO_LANDING__DAILY
     D_AMPERE__RAW_LANDING__POSTGRES_TO_LANDING__DAILY -->|"upstream success; does not wait"| D_AMPERE__ICEBERG__BRONZE__RAW_TO_ICEBERG__DAILY
+    D_AMPERE__SOURCE__GENERATORS__DAILY -->|"upstream success; does not wait"| D_AMPERE__RAW__SOURCE_TO_ICEBERG
 
     D_AMPERE__PRE_RAW__GENERATORS__INIT:::manual
     D_AMPERE__ICEBERG__CATALOG__INIT:::manual
@@ -60,7 +61,7 @@ flowchart TD
 | `ampere__raw__source_to_iceberg` | manual / triggered | layer:raw, system:spark, generation:v2 | `dags/my_dags/ampere__raw__source_to_iceberg.py` |
 | `ampere__raw_landing__postgres_to_landing__daily` | manual / triggered | layer:raw, format:iceberg, system:postgres, system:spark, system:lakekeeper, mode:daily | `dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py` |
 | `ampere__source__generators__backfill` | manual / triggered | layer:source, system:postgres, mode:backfill, generation:v2 | `dags/my_dags/ampere__source__generators__backfill.py` |
-| `ampere__source__generators__daily` | manual / triggered | layer:source, system:postgres, mode:daily, generation:v2 | `dags/my_dags/ampere__source__generators__daily.py` |
+| `ampere__source__generators__daily` | 15 4 * * * | layer:source, system:postgres, mode:daily, generation:v2 | `dags/my_dags/ampere__source__generators__daily.py` |
 | `ampere__source__generators__init` | manual / triggered | layer:source, system:postgres, mode:init, generation:v2 | `dags/my_dags/ampere__source__generators__init.py` |
 
 ## Cross-DAG Triggers
@@ -73,3 +74,4 @@ flowchart TD
 | `ampere__iceberg__silver__dbt_duckdb__daily` | `ampere__iceberg__gold__dbt_duckdb__daily` | `trigger__iceberg__gold__dbt_duckdb__daily` | upstream success; does not wait |
 | `ampere__pre_raw__generators__daily` | `ampere__raw_landing__postgres_to_landing__daily` | `trigger__raw_landing__postgres_to_landing__daily` | upstream success; does not wait |
 | `ampere__raw_landing__postgres_to_landing__daily` | `ampere__iceberg__bronze__raw_to_iceberg__daily` | `trigger__iceberg__bronze__raw_to_iceberg__daily` | upstream success; does not wait |
+| `ampere__source__generators__daily` | `ampere__raw__source_to_iceberg` | `trigger__raw__source_to_iceberg` | upstream success; does not wait |
