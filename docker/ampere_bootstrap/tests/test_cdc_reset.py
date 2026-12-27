@@ -71,7 +71,11 @@ def test_only_ampere_topics_are_recreated_before_connector_restarts(monkeypatch,
     strimzi.get.return_value = {"metadata": {}}
     strimzi.patch_connector.side_effect = patch_connector
     monkeypatch.setattr(CdcReset, "_running", lambda self: True)
-    monkeypatch.setattr(CdcReset, "_slot_active", staticmethod(lambda engine: True))
+    def slot_active(engine):
+        assert kafka.end_offsets.called is preserve_source
+        return True
+
+    monkeypatch.setattr(CdcReset, "_slot_active", staticmethod(slot_active))
 
     snapshot_topics = BUSINESS_TOPICS if preserve_source else DIMENSION_TOPICS
     expected_offsets = {topic: 100 for topic in snapshot_topics}
