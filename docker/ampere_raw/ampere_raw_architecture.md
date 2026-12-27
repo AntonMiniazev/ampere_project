@@ -65,7 +65,7 @@ Registry compatibility controls what producers can register. Ampere separately c
 1. The driver loads the v8 contract. Run nine sequential queries, each subscribing to one business topic, using `<topic_prefix>.ampere_source.<table>`. Exclude `.transaction`, `.message`, heartbeats and unrelated topics. Each query captures its own available end when it starts. Reuse one SparkSession and a fixed executor set. Each table has query planning and checkpoint overhead.
 2. The DAG passes `--checkpoint s3a://ampere-raw/checkpoints/ampere_raw/tables`. Each query appends its table name. Never copy the former combined checkpoint into this layout. Complete bootstrap before migrating. The `_READY` file in the parent directory marks successful catalog bootstrap and contains no offsets.
 3. With a fresh checkpoint Spark uses `startingOffsets=earliest` and creates its own metadata, offset and commit logs. With an existing checkpoint it resumes its recorded progress, including unfinished work. Keep `failOnDataLoss=true`. Never pass ending offsets, persist a second cursor, reset a consumer group or edit checkpoint files.
-4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. There is no business-date filter, generator dependency, polling loop or manually chosen PostgreSQL WAL fence.
+4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. The Spark job reads by Kafka offset and does not filter by business date or wait for a PostgreSQL WAL position.
 5. For example, if the next offset is 100 and a partition's available end is 135, Spark drains [100,135) over one or more triggers. The next invocation starts at 135 after success. Positions in different partitions are independent. Gaps and tombstones make offset differences unsuitable as business row counts.
 
 The driver logs the table, Spark batch ID, batch count for this run and elapsed seconds after each successful CDC write. Spark commits its checkpoint after the callback returns. Use checkpoint commits to confirm durable progress. Logging adds no row count or extra Spark action.
@@ -95,7 +95,7 @@ kafka:
   max_records_per_partition: 5000
 ```
 
-Trigger `ampere__raw__source_to_iceberg` after either historical or daily generation. Every invocation drains the Kafka offsets available to each query from its existing checkpoint, then observes the JDBC dictionaries. Use `kafka` for both limits.
+Airflow schedules `ampere__source__generators__daily` at `15 4 * * *` in the DAG timezone. The generator defaults to the date the run is due and accepts a manual `run_date` override. On success it triggers `ampere__raw__source_to_iceberg` asynchronously. Trigger Raw manually after historical generation once Debezium has caught up. Every invocation drains the Kafka offsets available to each query from its existing checkpoint, then observes the JDBC dictionaries. CDC records arriving after a query starts are picked up by a later run. Use `kafka` for both limits.
 
 | YAML setting | Initial value | Scope |
 | --- | ---: | --- |

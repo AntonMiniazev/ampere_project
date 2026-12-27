@@ -1,4 +1,4 @@
-"""Manual Source to Raw orchestration and shared bootstrap scheduling."""
+"""Source to Raw orchestration and shared bootstrap scheduling."""
 
 from datetime import datetime
 
@@ -52,7 +52,7 @@ def raw_task() -> SafeSparkKubernetesOperator:
 
 
 def build_raw_dag(tags: list[str], schedule: str | None) -> DAG:
-    """Build an independently triggered load without changing the daily chain."""
+    """Build the load DAG for manual and upstream triggers."""
     with DAG(
         dag_id="ampere__raw__source_to_iceberg",
         start_date=datetime(2026, 1, 1),
