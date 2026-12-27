@@ -66,6 +66,7 @@ def run_topic(
     def write_batch(batch: DataFrame, batch_id: int) -> None:
         """Resolve writer schemas and commit this table before advancing its checkpoint."""
         nonlocal batches
+        batch_started = monotonic()
         # The schema scan and merge share one Kafka read.
         batch.persist()
         try:
@@ -74,6 +75,11 @@ def run_topic(
             batches += 1
         finally:
             batch.unpersist(blocking=True)
+        # Spark records checkpoint progress after this callback returns.
+        logger.info(
+            "CDC batch written table=%s batch_id=%d batches_this_run=%d seconds=%.1f",
+            spec.name, batch_id, batches, monotonic() - batch_started,
+        )
 
     query = (
         reader.stream([topic], config, starting_offsets=offsets)
@@ -162,7 +168,7 @@ def main() -> None:
     try:
         # v1.2.18 keeps code generation off in the shared template for the append projection.
         spark.conf.set("spark.sql.codegen.wholeStage", "true")
-        spark.conf.set("spark.sql.adaptive.enabled", "true")
+        spark.conf.set("spark.sql.adaptive.enabled", "false")
         spark.sparkContext.setLogLevel("WARN")
         spark.conf.set(
             f"spark.sql.catalog.{config.iceberg.catalog}.credential",
@@ -176,6 +182,7 @@ def main() -> None:
         reader, registry = input_clients(spark, config, os.environ)
         options = postgres_options(os.environ)
         run_stream(reader, registry, config, args.checkpoint)
+        spark.conf.set("spark.sql.adaptive.enabled", "true")
         run_snapshots(spark, config, options)
     finally:
         spark.stop()

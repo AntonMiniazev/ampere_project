@@ -1,3 +1,4 @@
+{% import "ampere_shared_jars.jinja" as ivy %}
 {% set maintenance_action = params.get("maintenance_action", maintenance_action) %}
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
@@ -7,8 +8,8 @@ metadata:
 spec:
   type: Python
   mode: cluster
-  sparkVersion: "4.1.0"
-  image: "{{ var.value.iceberg_maintenance_image }}"
+  sparkVersion: "4.1.4"
+  image: "ghcr.io/antonminiazev/ampere-raw:{{ var.value.ampere_pipeline_image_tag }}"
   imagePullSecrets: [ghcr-pull]
   mainApplicationFile: local:///opt/spark/app/iceberg_maintenance.py
   arguments:
@@ -19,8 +20,8 @@ spec:
   restartPolicy:
     type: Never
   sparkConf:
-    spark.driver.extraClassPath: "/opt/spark/ampere-raw-jars/*"
-    spark.executor.extraClassPath: "/opt/spark/ampere-raw-jars/*"
+    spark.driver.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
+    spark.executor.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
     spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
     spark.dynamicAllocation.enabled: "false"
     spark.sql.shuffle.partitions: "4"
@@ -59,8 +60,8 @@ spec:
     volumeMounts:
       - &ivyMount
         name: ivy-cache
-        mountPath: /opt/spark/ampere-raw-jars
-        subPath: ampere-raw/spark-4.1.0-v1
+        mountPath: "{{ ivy.directory }}"
+        subPath: shared-jars
         readOnly: true
     env:
       - &accessKey

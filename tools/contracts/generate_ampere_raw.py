@@ -30,6 +30,13 @@ SNAPSHOT_TABLES = frozenset({
     "order_statuses",
 })
 PROFILE = "ampere_raw_events"
+MONTH_COLUMNS = {
+    "orders": "order_date",
+    "order_product": "order_date",
+    "order_status_history": "status_datetime",
+    "payments": "payment_date",
+    "delivery_tracking": "assigned_at",
+}
 
 
 def iceberg_type(source_type) -> str:
@@ -81,9 +88,15 @@ def generate(document: dict) -> None:
         ]
         for name, data_type in EVENT_COLUMNS:
             columns.append({"name": name, "type_text": data_type, "position": len(columns) + 1})
+        profile = {"physical_layout": {"profile": PROFILE}}
+        if table.name in MONTH_COLUMNS:
+            profile["physical_layout"]["partition_spec"] = [
+                {"transform": "months", "source": MONTH_COLUMNS[table.name]}
+            ]
+            profile["maintenance"] = {"min_input_files": 3}
         tables[table.name] = {
             "columns": columns,
-            "profile": {"physical_layout": {"profile": PROFILE}},
+            "profile": profile,
             "ingestion": {
                 "kind": "wal_cdc" if table.name in CDC_TABLES else "dictionary_snapshot",
                 "source_schema": SOURCE,
@@ -98,6 +111,12 @@ def generate(document: dict) -> None:
     catalog["physical_profiles"][PROFILE] = {
         "format_version": 2,
         "write": {"mode": "merge", "distribution": "none"},
+        "maintenance": {
+            "data_compaction": "conditional_binpack",
+            "min_input_files": 5,
+            "rewrite_manifests": "on_threshold",
+            "manifest_count_threshold": 100,
+        },
     }
     inventory = catalog["table_inventory"]
     inventory["ampere_raw"] = len(tables)

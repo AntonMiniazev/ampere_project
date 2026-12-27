@@ -31,7 +31,7 @@ class RegistryClient:
         self._cached_writer_schema = lru_cache(maxsize=128)(self._fetch_writer_schema)
 
     @classmethod
-    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> RegistryClient:
+    def authenticated(cls, api_base: str, username: str, password: str, *, timeout: float) -> "RegistryClient":
         """Send reader credentials only to the requested HTTPS endpoint."""
         if not api_base.startswith("https://"):
             raise ValueError("Registry credentials require HTTPS")

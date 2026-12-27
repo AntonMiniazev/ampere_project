@@ -11,11 +11,14 @@ from ampere_raw.config import load_config
 from ampere_raw.main import merge_checkpoint, run_stream
 from ampere_raw.models import discover_schemas
 from ampere_raw.readers import KafkaReader
-from jinja2 import Environment
+from jinja2 import Environment, FileSystemLoader
 
 from docker.ampere_bootstrap.model.cdc_tables import TABLES
 
 CHECKPOINT = "s3a://isolated-test/checkpoints/ampere_raw/one"
+TEMPLATES = Environment(
+    loader=FileSystemLoader(Path(__file__).resolve().parents[3] / "dags/sparkapplications"), autoescape=False
+)
 
 
 class RawStreamTests(unittest.TestCase):
@@ -60,12 +63,24 @@ class RawStreamTests(unittest.TestCase):
 
         self.assertEqual(writer.foreachBatch.call_count, len(TABLES))
         batch = MagicMock()
+        callback = writer.foreachBatch.call_args.args[0]
+        with (
+            patch("ampere_raw.main.decode_batch", return_value=[(MagicMock(), MagicMock())]),
+            patch("ampere_raw.main.merge_events"),
+            self.assertLogs("ampere_raw", level="INFO") as logs,
+        ):
+            callback(batch, 42)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn(f"table={names[-1]} batch_id=42 batches_this_run=1 seconds=", logs.output[0])
+        batch.count.assert_not_called()
+        batch.reset_mock()
         with (
             patch("ampere_raw.main.decode_batch", return_value=[(MagicMock(), MagicMock())]),
             patch("ampere_raw.main.merge_events", side_effect=RuntimeError("write failed")),
+            self.assertNoLogs("ampere_raw", level="INFO"),
             self.assertRaisesRegex(RuntimeError, "write failed"),
         ):
-            writer.foreachBatch.call_args.args[0](batch, 1)
+            callback(batch, 43)
         batch.unpersist.assert_called_once_with(blocking=True)
 
     def test_resume_from_committed_append_batch(self):
@@ -122,9 +137,34 @@ class RawStreamTests(unittest.TestCase):
         collect.return_value = []
         self.assertEqual(discover_schemas(frame, max_schema_ids=4, topics=topics), {})
 
+    def assert_shared_jars(self, spec, count):
+        self.assertEqual(spec["sparkVersion"], "4.1.4")
+        self.assertEqual(spec["volumes"][0]["persistentVolumeClaim"]["claimName"], "ivy-cache")
+        for role in ("driver", "executor"):
+            ivy = next(mount for mount in spec[role]["volumeMounts"] if mount["name"] == "ivy-cache")
+            self.assertEqual(ivy["subPath"], "shared-jars")
+            self.assertTrue(ivy["readOnly"])
+            jars = spec["sparkConf"][f"spark.{role}.extraClassPath"].split(":")
+            self.assertEqual(len(jars), count)
+            self.assertEqual(len(set(jars)), count)
+            for jar in jars:
+                self.assertTrue(jar.startswith(ivy["mountPath"] + "/") and jar.endswith(".jar"))
+        self.assertEqual(spec["sparkConf"]["spark.driver.extraClassPath"], spec["sparkConf"]["spark.executor.extraClassPath"])
+
+    def test_housekeeping_uses_shared_tag_and_storage_jars(self):
+        template = TEMPLATES.get_template("iceberg_maintenance.yaml")
+        for params in ({}, {"maintenance_action": "housekeeping-v2-raw"}):
+            rendered = template.render(
+                storage={}, maintenance_action="housekeeping", params=params,
+                var={"value": {"ampere_pipeline_image_tag": "v1.2.19", "iceberg_housekeeping_dry_run": "true"}},
+            )
+            spec = yaml.safe_load(rendered)["spec"]
+            self.assertEqual(spec["image"], "ghcr.io/antonminiazev/ampere-raw:v1.2.19")
+            self.assertEqual(spec["arguments"], [params.get("maintenance_action", "housekeeping"), "--dry-run"])
+            self.assert_shared_jars(spec, 3)
+
     def test_required_placement_on_both_roles(self):
-        template = Path(__file__).resolve().parents[3] / "dags/sparkapplications/ampere_raw_cdc_template.yaml"
-        render = Environment(autoescape=False).from_string(template.read_text(encoding="utf-8"))
+        render = TEMPLATES.get_template("ampere_raw_cdc_template.yaml")
         candidate = f"ghcr.io/antonminiazev/ampere-raw@sha256:{'a' * 64}"
         for override in (None, candidate):
             rendered = render.render(
@@ -135,11 +175,7 @@ class RawStreamTests(unittest.TestCase):
             spec = yaml.safe_load(rendered)["spec"]
             self.assertEqual(spec["image"], override or "ghcr.io/antonminiazev/ampere-raw:v1.2.14")
             driver, executor = spec["driver"], spec["executor"]
-            self.assertEqual(spec["sparkVersion"], "4.1.4")
-            for role in (driver, executor):
-                ivy = next(mount for mount in role["volumeMounts"] if mount["name"] == "ivy-cache")
-                self.assertEqual(ivy["subPath"], "ampere-raw/spark-4.1.4-v1")
-                self.assertTrue(ivy["readOnly"])
+            self.assert_shared_jars(spec, 9)
             self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
             self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "1024m"))
             self.assertEqual(executor["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node4")
