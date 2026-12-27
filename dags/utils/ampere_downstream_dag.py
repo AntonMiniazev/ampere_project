@@ -218,6 +218,13 @@ def _dbt_pod(layer: str, *, full_rebuild: bool) -> KubernetesPodOperator:
         ],
         volume_mounts=[
             V1VolumeMount(name="combined-ca-bundle", mount_path="/etc/ampere-ca-bundle", read_only=True),
+            # dbt's DuckDB driver also reads the container's system trust bundle.
+            V1VolumeMount(
+                name="combined-ca-bundle",
+                mount_path="/etc/ssl/certs/ca-certificates.crt",
+                sub_path="ca.crt",
+                read_only=True,
+            ),
             V1VolumeMount(name="dbt-scratch", mount_path="/app/artifacts"),
             V1VolumeMount(
                 name="ivy-cache",
