@@ -7,7 +7,7 @@ kafka:
   group_id_prefix: ampere-source-spark-
   starting_offsets: earliest
   fail_on_data_loss: true
-  max_offsets_per_trigger: 80000
+  max_offsets_per_trigger: 50000
   max_records_per_partition: 5000
 
 registry:

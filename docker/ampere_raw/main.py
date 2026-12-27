@@ -9,11 +9,11 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
 
 from ampere_raw.config import RawConfig, load_config
 from ampere_raw.contracts import TableSpec, build_specs
-from ampere_raw.models import project_stream
+from ampere_raw.models import decode_batch
 from ampere_raw.readers import (
     KafkaReader,
     RegistryClient,
@@ -22,7 +22,7 @@ from ampere_raw.readers import (
     postgres_options,
     read_snapshot,
 )
-from ampere_raw.writers import raw_events, write_snapshot
+from ampere_raw.writers import merge_events, write_snapshot
 from tools.contracts.ampere_contract import load_contract
 
 logger = logging.getLogger("ampere_raw")
@@ -57,52 +57,58 @@ def run_topic(
     reader: KafkaReader, registry: RegistryClient, config: RawConfig, checkpoint: str, topic: str, spec: TableSpec
 ) -> None:
     """Finish one topic before opening the next query on the same SparkSession."""
+    location, offsets = merge_checkpoint(reader.spark, checkpoint, spec.name, topic)
+    topics = {topic: spec}
     started = monotonic()
-    spark = reader.spark
-    previous = f"{checkpoint}/{spec.name}"
-    native = f"{checkpoint}/native/{spec.name}"
-    offsets = cutover_offsets(spark, previous, native, topic)
+    batches = 0
     logger.info("CDC start table=%s", spec.name)
-    stream = reader.stream([topic], config, starting_offsets=offsets)
-    events = project_stream(stream, registry, topic, spec, max_schema_ids=config.registry.max_schema_ids)
-    # The table is created by bootstrap. The native sink owns the batch commit.
-    target = f"`{config.iceberg.catalog}`.`{config.iceberg.namespace}`.`{spec.name}`"
+
+    def write_batch(batch: DataFrame, batch_id: int) -> None:
+        """Resolve writer schemas and commit this table before advancing its checkpoint."""
+        nonlocal batches
+        # The schema scan and merge share one Kafka read.
+        batch.persist()
+        try:
+            for table_spec, events in decode_batch(batch, registry, topics, max_schema_ids=config.registry.max_schema_ids):
+                merge_events(events, table_spec, config.iceberg)
+            batches += 1
+        finally:
+            batch.unpersist(blocking=True)
+
     query = (
-        raw_events(events, spec)
+        reader.stream([topic], config, starting_offsets=offsets)
         .writeStream.queryName(f"{config.streaming.query_name}_{spec.name}")
-        .option("checkpointLocation", native)
+        .option("checkpointLocation", location)
         .trigger(availableNow=True)
-        .format("iceberg")
-        .outputMode("append")
-        .toTable(target)
+        .foreachBatch(write_batch)
+        .start()
     )
     query.awaitTermination()
-    logger.info("CDC complete table=%s seconds=%.1f", spec.name, monotonic() - started)
+    logger.info("CDC complete table=%s batches=%d seconds=%.1f", spec.name, batches, monotonic() - started)
 
 
-def cutover_offsets(spark: SparkSession, previous: str, native: str, topic: str) -> str | None:
-    """Seed a new sink only from a fully committed legacy checkpoint."""
+def merge_checkpoint(spark: SparkSession, root: str, name: str, topic: str) -> tuple[str, str | None]:
+    """Resume the original MERGE query or seed a new one from committed append progress."""
     jvm = spark._jvm
     hadoop = spark.sparkContext._jsc.hadoopConfiguration()
     path = jvm.org.apache.hadoop.fs.Path
-    fs = path(previous).getFileSystem(hadoop)
-    if fs.exists(path(f"{native}/sources/0/0")) or not fs.exists(path(previous)):
-        return None
+    fs = path(root).getFileSystem(hadoop)
+    merge = f"{root}/merge/{name}"
+    if fs.exists(path(f"{merge}/sources/0/0")):
+        return merge, None
 
-    def latest(directory: str) -> int | None:
-        folder = path(f"{previous}/{directory}")
-        if not fs.exists(folder):
-            return None
-        batches = (status.getPath().getName() for status in fs.listStatus(folder))
-        return max((int(batch) for batch in batches if batch.isascii() and batch.isdecimal()), default=None)
-
-    committed = latest("commits")
-    if latest("offsets") != committed:
-        raise RuntimeError(f"Finish the outstanding MERGE batch before moving {topic} to append")
+    native = f"{root}/native/{name}"
+    commits = path(f"{native}/commits")
+    if not fs.exists(commits):
+        return f"{root}/{name}", None
+    batches = (status.getPath().getName() for status in fs.listStatus(commits))
+    committed = max((int(batch) for batch in batches if batch.isascii() and batch.isdecimal()), default=None)
     if committed is None:
-        return None
+        return f"{root}/{name}", None
+
+    # An uncommitted append batch can replay through MERGE using the stable event ID.
     reader = jvm.java.io.BufferedReader(
-        jvm.java.io.InputStreamReader(fs.open(path(f"{previous}/offsets/{committed}")), "UTF-8")
+        jvm.java.io.InputStreamReader(fs.open(path(f"{native}/offsets/{committed}")), "UTF-8")
     )
     try:
         if reader.readLine() != "v1":
@@ -111,10 +117,11 @@ def cutover_offsets(spark: SparkSession, previous: str, native: str, topic: str)
         offsets = json.loads(reader.readLine())
         partitions = offsets.get(topic, {})
         if reader.readLine() is not None or set(offsets) != {topic} or not partitions or any(
-            type(offset) is not int or offset < 0 for offset in partitions.values()
+            not part.isascii() or not part.isdecimal() or type(offset) is not int or offset < 0
+            for part, offset in partitions.items()
         ):
             raise ValueError(f"Unexpected Kafka offsets in checkpoint for {topic}")
-        return json.dumps(offsets)
+        return merge, json.dumps(offsets)
     finally:
         reader.close()
 
@@ -153,6 +160,9 @@ def main() -> None:
         .getOrCreate()
     )
     try:
+        # v1.2.18 keeps code generation off in the shared template for the append projection.
+        spark.conf.set("spark.sql.codegen.wholeStage", "true")
+        spark.conf.set("spark.sql.adaptive.enabled", "true")
         spark.sparkContext.setLogLevel("WARN")
         spark.conf.set(
             f"spark.sql.catalog.{config.iceberg.catalog}.credential",

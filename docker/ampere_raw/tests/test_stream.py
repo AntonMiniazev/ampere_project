@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import yaml
 from ampere_raw.config import load_config
-from ampere_raw.main import run_stream
+from ampere_raw.main import merge_checkpoint, run_stream
 from ampere_raw.models import discover_schemas
 from ampere_raw.readers import KafkaReader
 from jinja2 import Environment
@@ -32,14 +32,13 @@ class RawStreamTests(unittest.TestCase):
         source.options.return_value = source
         frame = source.load.return_value.select.return_value
         writer = frame.writeStream
-        for method in (writer.queryName, writer.option, writer.trigger, writer.format, writer.outputMode):
+        for method in (writer.queryName, writer.option, writer.trigger, writer.foreachBatch):
             method.return_value = writer
 
-        with (
-            patch("ampere_raw.main.cutover_offsets", return_value=None),
-            patch("ampere_raw.main.project_stream", return_value=frame),
-            patch("ampere_raw.main.raw_events", return_value=frame),
-        ):
+        def legacy_location(spark, root, name, topic):
+            return f"{root}/{name}", None
+
+        with patch("ampere_raw.main.merge_checkpoint", side_effect=legacy_location):
             run_stream(KafkaReader(spark, {}), MagicMock(), config, CHECKPOINT)
 
         self.assertEqual(spark.readStream.format.call_count, len(TABLES))
@@ -54,15 +53,47 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(options["maxRecordsPerPartition"], "51")
             self.assertEqual(options["startingOffsets"], "earliest")
             self.assertEqual(options["failOnDataLoss"], "true")
-            self.assertEqual(checkpoint.args, ("checkpointLocation", f"{CHECKPOINT}/native/{name}"))
+            self.assertEqual(checkpoint.args, ("checkpointLocation", f"{CHECKPOINT}/{name}"))
             self.assertEqual(query.args, (f"test_query_{name}",))
-        self.assertEqual(writer.toTable.return_value.awaitTermination.call_count, len(TABLES))
+        self.assertEqual(writer.start.return_value.awaitTermination.call_count, len(TABLES))
         self.assertEqual([c.kwargs for c in writer.trigger.call_args_list], [{"availableNow": True}] * len(TABLES))
 
-        self.assertEqual(
-            [call.args for call in writer.toTable.call_args_list],
-            [(f"`iceberg_ampere_raw`.`ampere_raw`.`{name}`",) for name in names],
-        )
+        self.assertEqual(writer.foreachBatch.call_count, len(TABLES))
+        batch = MagicMock()
+        with (
+            patch("ampere_raw.main.decode_batch", return_value=[(MagicMock(), MagicMock())]),
+            patch("ampere_raw.main.merge_events", side_effect=RuntimeError("write failed")),
+            self.assertRaisesRegex(RuntimeError, "write failed"),
+        ):
+            writer.foreachBatch.call_args.args[0](batch, 1)
+        batch.unpersist.assert_called_once_with(blocking=True)
+
+    def test_resume_from_committed_append_batch(self):
+        spark = MagicMock()
+        jvm = spark._jvm
+        path = jvm.org.apache.hadoop.fs.Path
+        fs = MagicMock()
+        root_path = MagicMock()
+        root_path.getFileSystem.return_value = fs
+        path.side_effect = lambda p: root_path if p == CHECKPOINT else p
+        native = f"{CHECKPOINT}/native/orders"
+        merge = f"{CHECKPOINT}/merge/orders"
+        fs.exists.side_effect = lambda p: p == f"{native}/commits"
+        status = MagicMock()
+        status.getPath.return_value.getName.return_value = "6"
+        fs.listStatus.return_value = [status]
+        stream = jvm.java.io.BufferedReader.return_value
+        topic = "ampere_source_cdc.ampere_source.orders"
+        offsets = f'{{"{topic}": {{"0": 1725203}}}}'
+        stream.readLine.side_effect = ["v1", "{}", offsets, None]
+        self.assertEqual(merge_checkpoint(spark, CHECKPOINT, "orders", topic), (merge, offsets))
+        fs.open.assert_called_once_with(f"{native}/offsets/6")
+        stream.close.assert_called_once()
+        fs.exists.side_effect = lambda p: p == f"{merge}/sources/0/0"
+        self.assertEqual(merge_checkpoint(spark, CHECKPOINT, "orders", topic), (merge, None))
+        fs.exists.side_effect = None
+        fs.exists.return_value = False
+        self.assertEqual(merge_checkpoint(spark, CHECKPOINT, "orders", topic), (f"{CHECKPOINT}/orders", None))
 
     def test_reject_invalid_limits_and_missing_checkpoint_prefix(self):
         config = load_config()
@@ -118,4 +149,4 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(spec["sparkConf"]["spark.dynamicAllocation.enabled"], "false")
             self.assertEqual(spec["sparkConf"]["spark.log.level"], "WARN")
             self.assertEqual(spec["sparkConf"]["spark.sql.codegen.wholeStage"], "false")
-            self.assertEqual(load_config().kafka.max_offsets_per_trigger, 80000)
+            self.assertEqual(load_config().kafka.max_offsets_per_trigger, 50000)

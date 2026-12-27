@@ -8,7 +8,7 @@ ampere_db.ampere_source
   │                                                  ↓
   │            Apicurio writer schemas → Spark AvailableNow ↔ MinIO checkpoint
   │                                                  ↓
-  │                                     typed stream → native Iceberg append
+  │                                     foreachBatch → typed Iceberg MERGE
   └─ 7 tables → Spark JDBC full table reads → typed Iceberg changes
                                                        ↓
                                 Lakekeeper / iceberg_ampere_raw.ampere_raw
@@ -63,7 +63,7 @@ Registry compatibility controls what producers can register. Ampere separately c
 ## 3. Native streaming lifecycle
 
 1. The driver loads the v8 contract. Run nine sequential queries, each subscribing to one business topic, using `<topic_prefix>.ampere_source.<table>`. Exclude `.transaction`, `.message`, heartbeats and unrelated topics. Each query captures its own available end when it starts. Reuse one SparkSession and a fixed executor set. Each table has query planning and checkpoint overhead.
-2. Both DAGs pass `--checkpoint s3a://ampere-raw/checkpoints/ampere_raw/tables`. Each query appends its table name. Never copy the former combined checkpoint into this layout. Complete bootstrap before migrating. The `_READY` file in the parent directory marks successful catalog bootstrap and contains no offsets.
+2. The DAG passes `--checkpoint s3a://ampere-raw/checkpoints/ampere_raw/tables`. Each query appends its table name. Never copy the former combined checkpoint into this layout. Complete bootstrap before migrating. The `_READY` file in the parent directory marks successful catalog bootstrap and contains no offsets.
 3. With a fresh checkpoint Spark uses `startingOffsets=earliest` and creates its own metadata, offset and commit logs. With an existing checkpoint it resumes its recorded progress, including unfinished work. Keep `failOnDataLoss=true`. Never pass ending offsets, persist a second cursor, reset a consumer group or edit checkpoint files.
 4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. There is no business-date filter, generator dependency, polling loop or manually chosen PostgreSQL WAL fence.
 5. For example, if the next offset is 100 and a partition's available end is 135, Spark drains [100,135) over one or more triggers. The next invocation starts at 135 after success. Positions in different partitions are independent. Gaps and tombstones make offset differences unsuitable as business row counts.
@@ -97,7 +97,7 @@ Trigger `ampere__raw__source_to_iceberg` after either historical or daily genera
 
 | YAML setting | Initial value | Scope |
 | --- | ---: | --- |
-| `kafka.max_offsets_per_trigger` | 80,000 | Kafka `maxOffsetsPerTrigger` across the entire query, distributed among active topic partitions |
+| `kafka.max_offsets_per_trigger` | 50,000 | Kafka `maxOffsetsPerTrigger` across the entire query, distributed among active topic partitions |
 | `kafka.max_records_per_partition` | 5,000 | Kafka `maxRecordsPerPartition` splits a large Kafka partition into smaller Spark input tasks |
 | `registry.max_schema_ids` | 64 | Upper bound on distinct Avro key and value IDs per micro-batch |
 
@@ -119,13 +119,11 @@ Use Debezium `decimal.handling.mode=precise` and `time.precision.mode=connect`. 
 
 Use `foreachBatch` because the writer schema can vary by record. Persist the input while discovering schemas and merging one table. Release it in a finally block. Collect only topic names and bounded schema metadata on the driver. Keep business data distributed.
 
-Spark writes the projected stream through Iceberg’s append sink. Iceberg records the query and epoch in its snapshot summary and skips an already committed epoch after a retry. Registry versions are loaded when each topic starts. An unknown or incompatible writer version fails the query if encountered, preserving its checkpoint for retry.
+Within each micro-batch, discover the Avro writer versions, decode records by writer schema, and use an insert-only Iceberg `MERGE` on the stable event ID. A retry can replay a batch that committed to Iceberg before Spark recorded completion. Identical IDs are skipped. An invalid or incompatible record fails the batch.
 
-Raw can contain multiple deliveries of the same source event. Preserve the stable `_event_id` and Kafka-derived `_source_order`. A future v2 Bronze reader must use the first delivery of an event across runs or guard each entity with its original source version, including deletes. Keep the legacy Bronze pipeline on its own Raw tables.
+When returning from native append, seed each table with append progress from its last committed offsets using a separate checkpoint under `tables/merge/<table>`. A table without a committed append batch can use its original MERGE checkpoint. Preserve the existing tables and both checkpoint layouts. Existing duplicate deliveries from native append stay in the table; MERGE prevents inserting them again.
 
-The one-time migration starts each native query from the final fully committed Kafka offsets in its earlier MERGE checkpoint. Its new checkpoint sits under `tables/native/<table>`. Complete any outstanding MERGE batch before switching writers. After the native query establishes its Kafka starting offset, use its checkpoint for every retry.
-
-Weekly housekeeping runs a separate task under the Raw mutation pool. It uses Iceberg bin-pack compaction with a 64 MiB target on the unpartitioned tables and can rewrite manifests. It preserves Raw snapshots for sink retries and future readers.
+Weekly housekeeping runs a separate task under the Raw mutation pool. It uses Iceberg bin-pack compaction with a 64 MiB target on the unpartitioned tables and can rewrite manifests. It preserves Raw snapshots for recovery and future readers.
 
 Each Iceberg commit is visible separately. A large generator transaction can span many micro-batches, tables or runs. Waiting for Debezium END inside a batch could permanently block progress. Use the local transaction audit only over a complete diagnostic window. It runs outside the image. If downstream needs a transaction-consistent view, require a separate completeness check before exposing that view. A checkpoint alone cannot provide cross-table atomicity.
 
@@ -179,7 +177,7 @@ The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing
 | Driver | 1 | 1 / 400m | 2048m + 1024m |
 | Executor | 2 | 2 / 1500m each | 3840m + 1024m each |
 
-Reserve 3,072 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for the loader. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. Disable whole-stage code generation for the wide Avro projection and adaptive execution for streaming. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
+Reserve 3,072 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for the loader. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. Enable whole-stage code generation and adaptive execution for the bounded MERGE work. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
 
 - Kafka uses `ampere-cdc-kafka-bootstrap.ampere.svc:9094`, mTLS and group prefix `ampere-source-spark-`. Mount a projected volume on both roles. Use `ca.crt` from `ampere-cdc-cluster-ca-cert` for broker trust and `user.p12` with `user.password` from `ampere-source-spark` for client authentication. The driver reads the password from the mounted file. Label both driver and executor pods `ampere.io/cdc-reader: spark` so the Kafka and Registry NetworkPolicies allow traffic from the Raw application. Local Spark Connect checks can still use the existing combined PEM.
 - Read Apicurio on the driver via `https://apicurio-registry.ampere.svc:8443/apis/registry/v3` with trusted CA and reader credentials. Windows exploration uses `https://apicurio.local/apis/registry/v3` and the ignored root environment file. Keep credentials in approved Secret references.

@@ -26,7 +26,7 @@ def raw_events(events: DataFrame, spec: TableSpec) -> DataFrame:
     identity = F.to_json(F.struct("_op", "business_key", F.when(~snapshot, position).alias("position")))
     # Invalid keys on tombstones must also fail before filtering them out.
     valid = F.when(F.col("_error").isNotNull(), F.raise_error(F.col("_error"))).otherwise(~F.col("_is_tombstone"))
-    return events.where(valid).select(
+    rows = events.where(valid).select(
         *(
             (key[field.name] if field.name in spec.keys else image[field.name]).alias(field.name)
             for field in spec.fields
@@ -35,13 +35,13 @@ def raw_events(events: DataFrame, spec: TableSpec) -> DataFrame:
         F.when(~snapshot & missing_position, F.raise_error("missing_position")).otherwise(identity).alias("_event_id"),
         F.format_string("%020d", F.col("offset")).alias("_source_order"),
     )
+    # One event can occur twice within the same micro-batch. Keep its first offset.
+    return rows.groupBy("_event_id").agg(F.min_by(F.struct("*"), "_source_order").alias("event")).select("event.*")
 
 
 def merge_events(events: DataFrame, spec: TableSpec, target: IcebergConfig) -> None:
     """Insert missing events into the pre-created table before Spark commits progress."""
-    rows = raw_events(events, spec).groupBy("_event_id").agg(
-        F.min_by(F.struct("*"), "_source_order").alias("event")
-    ).select("event.*")
+    rows = raw_events(events, spec)
     events.sparkSession.sql(
         f"""MERGE INTO `{target.catalog}`.`{target.namespace}`.`{spec.name}` AS target
             USING {{rows}} AS source ON target._event_id = source._event_id
