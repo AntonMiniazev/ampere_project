@@ -7832,7 +7832,7 @@
         "ampere_raw_events": {
           "format_version": 2,
           "write": {
-            "mode": "append",
+            "mode": "merge",
             "distribution": "none"
           },
           "maintenance": {
