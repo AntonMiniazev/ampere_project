@@ -176,10 +176,10 @@ The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing
 
 | Role | Count | Cores / CPU request | JVM memory + overhead |
 | --- | ---: | --- | --- |
-| Driver | 1 | 1 / 400m | 2048m + 512m |
+| Driver | 1 | 1 / 400m | 2048m + 1024m |
 | Executor | 2 | 2 / 1500m each | 3840m + 1024m each |
 
-Reserve 2,560 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for the loader. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
+Reserve 3,072 MiB and 400m on node3. On node4 reserve 9,728 MiB and 3,000m for the loader. Keep Spark Connect off during backfill and avoid concurrent legacy compute. Spark logs warnings and errors. Disable whole-stage code generation for the wide Avro projection and adaptive execution for streaming. The application logs the input limits, start and completion of each topic, completed micro-batches and elapsed time, plus one completion per JDBC table. No extra counts or scans are needed for logging. Airflow Variables may override the legacy defaults. CPU requests do not impose CPU limits.
 
 - Kafka uses `ampere-cdc-kafka-bootstrap.ampere.svc:9094`, mTLS and group prefix `ampere-source-spark-`. Mount a projected volume on both roles. Use `ca.crt` from `ampere-cdc-cluster-ca-cert` for broker trust and `user.p12` with `user.password` from `ampere-source-spark` for client authentication. The driver reads the password from the mounted file. Label both driver and executor pods `ampere.io/cdc-reader: spark` so the Kafka and Registry NetworkPolicies allow traffic from the Raw application. Local Spark Connect checks can still use the existing combined PEM.
 - Read Apicurio on the driver via `https://apicurio-registry.ampere.svc:8443/apis/registry/v3` with trusted CA and reader credentials. Windows exploration uses `https://apicurio.local/apis/registry/v3` and the ignored root environment file. Keep credentials in approved Secret references.

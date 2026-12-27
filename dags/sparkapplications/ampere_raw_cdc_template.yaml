@@ -28,6 +28,9 @@ spec:
     spark.log.level: "WARN"
     spark.ui.showConsoleProgress: "false"
     spark.sql.shuffle.partitions: "4"
+    # The Avro projection can exceed the JVM method size limit in whole-stage codegen.
+    spark.sql.codegen.wholeStage: "false"
+    spark.sql.adaptive.enabled: "false"
     spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
     spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
     spark.sql.catalog.iceberg_ampere_raw.type: rest
@@ -74,7 +77,7 @@ spec:
     cores: 1
     coreRequest: "400m"
     memory: "2048m"
-    memoryOverhead: "512m"
+    memoryOverhead: "1024m"
     nodeSelector:
       kubernetes.io/hostname: ampere-k8s-node3
     volumeMounts:
