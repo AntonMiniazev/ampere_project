@@ -1,14 +1,13 @@
-"""Shared manual Source to Raw DAGs and bootstrap scheduling."""
+"""Manual Source to Raw orchestration and shared bootstrap scheduling."""
 
 from datetime import datetime
 
 from airflow.sdk import DAG
-
 from utils.ampere_dag_config import spark_template_paths
 from utils.ampere_v2_images import image_override_param
 from utils.safe_spark_kubernetes import SafeSparkKubernetesOperator
 
-# A dedicated one-slot pool serializes both writers and the bootstrap tasks.
+# A dedicated one-slot pool serializes the loader and bootstrap tasks.
 RAW_POOL = "ampere_raw_mutation"
 RAW_SETTINGS = {
     "namespace": "ampere",
@@ -36,12 +35,10 @@ RAW_SETTINGS = {
 }
 
 
-def raw_task(*, profile: str) -> SafeSparkKubernetesOperator:
+def raw_task() -> SafeSparkKubernetesOperator:
     """Submit a single non-deferrable SparkApplication under the Raw pool."""
-    if profile not in {"backfill", "daily"}:
-        raise ValueError("Unknown Raw action")
     return SafeSparkKubernetesOperator(
-        task_id=f"load__ampere_raw__{profile}",
+        task_id="load__ampere_raw",
         pool=RAW_POOL,
         namespace="ampere",
         application_file="ampere_raw_cdc_template.yaml",
@@ -54,18 +51,18 @@ def raw_task(*, profile: str) -> SafeSparkKubernetesOperator:
     )
 
 
-def build_raw_dag(profile: str, tags: list[str], schedule: str | None) -> DAG:
+def build_raw_dag(tags: list[str], schedule: str | None) -> DAG:
     """Build an independently triggered load without changing the daily chain."""
     with DAG(
-        dag_id=f"ampere__raw__source_to_iceberg__{profile}",
+        dag_id="ampere__raw__source_to_iceberg",
         start_date=datetime(2026, 1, 1),
         schedule=schedule,
         catchup=False,
         max_active_runs=1,
-        user_defined_macros={"raw": {**RAW_SETTINGS, "profile": profile, "run_suffix": profile}},
+        user_defined_macros={"raw": RAW_SETTINGS},
         params={"image_override": image_override_param("ampere-raw")},
         template_searchpath=spark_template_paths(__file__),
         tags=tags,
     ) as dag:
-        raw_task(profile=profile)
+        raw_task()
     return dag

@@ -5,6 +5,7 @@ import json
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote
 from urllib.request import OpenerDirector, Request, build_opener
 
 from pyspark.sql import DataFrame, SparkSession
@@ -54,16 +55,27 @@ class RegistryClient:
         """
         return self._cached_writer_schema(schema_id)
 
-    def _fetch_writer_schema(self, schema_id: int) -> str:
+    def topic_schema_ids(self, topic: str, suffix: str, *, limit: int) -> list[int]:
+        """List the registered versions of a Debezium key or value artifact."""
+        artifact = quote(f"{topic}-{suffix}", safe="")
+        result = json.loads(self._get(f"groups/ampere/artifacts/{artifact}/versions?limit={limit}"))
+        ids = [entry["globalId"] for entry in result["versions"]]
+        if len(ids) != result["count"] or len(ids) > limit:
+            raise ValueError(f"Too many Registry versions for {topic}-{suffix}")
+        return sorted(set(ids))
+
+    def _get(self, path: str) -> str:
         request = Request(
-            f"{self.api_base}/ids/globalIds/{schema_id}?references=DEREFERENCE",
+            f"{self.api_base}/{path}",
             headers={"Accept": "application/json"},
         )
         if self._authorization:
             request.add_unredirected_header("Authorization", self._authorization)
         with self.opener.open(request, timeout=self.timeout) as response:
-            content = response.read().decode("utf-8")
+            return response.read().decode("utf-8")
 
+    def _fetch_writer_schema(self, schema_id: int) -> str:
+        content = self._get(f"ids/globalIds/{schema_id}?references=DEREFERENCE")
         schema = json.loads(content)
         if not isinstance(schema, dict) or schema.get("type") != "record":
             raise ValueError(f"Expected an Avro record for global ID {schema_id}")
@@ -75,7 +87,7 @@ class KafkaReader:
         self.spark = spark
         self.connection_options = dict(connection_options)
 
-    def stream(self, topics: list[str], config: RawConfig) -> DataFrame:
+    def stream(self, topics: list[str], config: RawConfig, *, starting_offsets: str | None = None) -> DataFrame:
         """Build a Kafka source with the selected query budget."""
         if not topics:
             raise ValueError("No CDC topics in the contract")
@@ -84,7 +96,7 @@ class KafkaReader:
             .options(**self.connection_options)
             .options(
                 subscribe=",".join(sorted(topics)),
-                startingOffsets=config.kafka.starting_offsets,
+                startingOffsets=starting_offsets or config.kafka.starting_offsets,
                 failOnDataLoss=str(config.kafka.fail_on_data_loss).lower(),
                 maxOffsetsPerTrigger=str(config.kafka.max_offsets_per_trigger),
                 maxRecordsPerPartition=str(config.kafka.max_records_per_partition),

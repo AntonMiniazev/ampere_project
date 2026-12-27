@@ -25,6 +25,8 @@ CATALOGS = {
 CONTRACT = load_contract()
 
 
+RAW_CATALOG = {"ampere_raw": "iceberg_ampere_raw"}
+
 def _identifier(value: str) -> str:
     if not SAFE_IDENTIFIER.fullmatch(value):
         raise ValueError(f"Unexpected Iceberg identifier: {value!r}")
@@ -42,7 +44,7 @@ def _cutoff_sql(cutoff: datetime) -> str:
 
 
 def _contract_table(catalog: str, schema: str, name: str) -> ResolvedTable:
-    layer = {value: key for key, value in CATALOGS.items()}.get(catalog)
+    layer = {value: key for key, value in (CATALOGS | RAW_CATALOG).items()}.get(catalog)
     if layer is None:
         raise ValueError(f"Unknown contract catalog {catalog!r}")
     table = CONTRACT.table(layer, name)
@@ -237,7 +239,7 @@ def _tables(spark: SparkSession, catalog: str, schema: str) -> list[str]:
     }
     for name in actual:
         _identifier(name)
-    layer = {value: key for key, value in CATALOGS.items()}[catalog]
+    layer = {value: key for key, value in (CATALOGS | RAW_CATALOG).items()}[catalog]
     expected = {
         table.name for table in CONTRACT.layer_tables(layer)
         if table.namespace == schema
@@ -279,7 +281,7 @@ def _maybe_rewrite_manifests(
     LOGGER.info("Rewrote manifests for %s: %s", name, result[0].asDict() if result else {})
 
 
-def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = False) -> int:
+def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = False, v2_raw: bool = False) -> int:
     """Check contract conformance, compact by policy, and clean table history."""
     if as_of.tzinfo is None or as_of.utcoffset() != timedelta(0):
         raise ValueError("Housekeeping reference time must be in UTC")
@@ -288,7 +290,7 @@ def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = Fa
     compacted = 0
     namespaces = sorted({
         (catalog, table.namespace)
-        for layer, catalog in CATALOGS.items()
+        for layer, catalog in (RAW_CATALOG if v2_raw else CATALOGS).items()
         for table in CONTRACT.layer_tables(layer)
     })
     for catalog, schema in namespaces:
@@ -302,6 +304,10 @@ def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = Fa
                 LOGGER.info("Table conformance passed for %s", name)
                 compacted += _compact_table(spark, catalog, schema, table_name, dry_run=dry_run, spec=spec)
                 _maybe_rewrite_manifests(spark, catalog, schema, table_name, spec, dry_run=dry_run)
+                if spec.layer == "ampere_raw":
+                    # Keep snapshot lineage for streaming retries and downstream readers.
+                    completed += 1
+                    continue
                 expire_sql, orphan_sql = _procedure_sql(catalog, schema, table_name, as_of, dry_run=dry_run, spec=spec)
                 # Raw is immutable logical history. Until the transfer registry can
                 # pin snapshots referenced by unacknowledged work/readers, preserve

@@ -221,6 +221,45 @@ def decode_batch(
         )
 
 
+def project_stream(
+    stream: DataFrame, registry: RegistryClient, topic: str, spec: TableSpec, *, max_schema_ids: int
+) -> DataFrame:
+    """Use registered writer versions in a projection over a single Kafka source."""
+    frame = annotate_schema_ids(stream)
+    schema = spec.business_schema()
+
+    def decode_versions(suffix: str) -> Column:
+        is_key = suffix == "key"
+        data = F.col(suffix)
+        schema_id_column = F.col(f"{suffix}_schema_id")
+        reported_id = F.coalesce(schema_id_column.cast("string"), F.lit("missing"))
+        result = F.raise_error(F.concat(F.lit(f"Unregistered {suffix} schema ID "), reported_id))
+        for schema_id in registry.topic_schema_ids(topic, suffix, limit=max_schema_ids):
+            branch = frame.select(decode_payload(data, registry.writer_schema(schema_id)).alias("decoded"))
+            actual = branch.schema["decoded"].dataType
+            decoded = decode_payload(data, registry.writer_schema(schema_id))
+            try:
+                if is_key:
+                    value = F.struct(*(_business_field(decoded, actual, schema[name]).alias(name) for name in spec.keys))
+                else:
+                    value = F.struct(
+                        decoded["op"].alias("op"),
+                        _row_image(decoded["before"], actual["before"].dataType, schema).alias("before"),
+                        _row_image(decoded["after"], actual["after"].dataType, schema).alias("after"),
+                        F.struct(*(decoded["source"][field.name].alias(field.name) for field in _SOURCE)).alias("source"),
+                        F.struct(*(decoded["transaction"][field.name].alias(field.name) for field in _TRANSACTION)).alias("transaction"),
+                    )
+            except (KeyError, ValueError):
+                # The Registry retains historical contracts after Kafka is rebuilt.
+                # Stop the query if an incompatible version is actually encountered.
+                value = F.raise_error(F.lit(f"Incompatible {suffix} schema ID {schema_id} for {topic}"))
+            result = F.when(schema_id_column == schema_id, value).otherwise(result)
+        return result if is_key else F.when(data.isNotNull(), result)
+
+    decoded = frame.withColumns({"decoded_key": decode_versions("key"), "decoded_value": decode_versions("value")})
+    return CdcProjector(spec).project(decoded)
+
+
 def latest_dictionary_rows(history: DataFrame, spec: TableSpec) -> DataFrame:
     """Recover the last visible image per key, including removal semantics."""
     by_key = Window.partitionBy(*spec.keys).orderBy(F.col("_source_order").desc())
