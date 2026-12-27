@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import time
 
 # Each component folder triggers automatic builds. Also list every shared Docker
 # context input here so a release cannot reuse an image after those files change.
@@ -71,14 +72,60 @@ def write_summary(lines):
         handle.write("\n".join(lines) + "\n")
 
 
-def get_matrix(rev, base=None, image=None):
+def get_matrix(rev, base=None, image=None, reuse_owner=None):
     """Select components from folder changes or an explicit image request."""
     changed = git("diff", "--name-only", "-z", base, rev).decode().split("\0") if base else []
-    return [
+    matrix = [
         {"image": name, "folder": folder, "fingerprint": fingerprint(name, rev)}
         for name, (folder, _) in IMAGES.items()
         if name == image or (image is None and any(path.startswith(folder + "/") for path in changed))
     ]
+    if not reuse_owner:
+        return matrix
+    builds = []
+    for entry in matrix:
+        name = entry["image"]
+        package = f"ghcr.io/{reuse_owner.lower()}/{name}"
+        digest = release_image_digest(package, name, rev)
+        if digest:
+            write_summary([f"Reusing verified image `{package}@{digest}`"])
+        else:
+            builds.append(entry)
+    return builds
+
+
+def candidate_build_active(head):
+    """Check push and manual builds for this PR head, excluding the PR job itself."""
+    path = f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/workflows/build-ampere-v2-images.yml/runs"
+    data = json.loads(subprocess.check_output(["gh", "api", f"{path}?head_sha={head}&per_page=100"]))
+    return any(
+        run["event"] in {"push", "workflow_dispatch"} and run["status"] != "completed"
+        for run in data["workflow_runs"]
+    )
+
+
+def check_candidates(commit, base, owner, head=None):
+    """Wait for branch publication while verifying the proposed merge's exact inputs."""
+    changed = [name for name in IMAGES if fingerprint(name, commit) != fingerprint(name, base)]
+    deadline = time.monotonic() + 15 * 60
+    missing = [
+        name for name in changed
+        if release_image_digest(f"ghcr.io/{owner.lower()}/{name}", name, commit) is None
+    ]
+    if missing and head:
+        # Allow the push run to appear before polling. Recheck GHCR after it finishes.
+        print("Waiting for candidate publication:", ", ".join(missing), flush=True)
+        while time.monotonic() < deadline:
+            time.sleep(15)
+            active = candidate_build_active(head)
+            missing = [
+                name for name in missing
+                if not inspect(f"ghcr.io/{owner.lower()}/{name}:ci-input-{fingerprint(name, commit)}")
+            ]
+            if not missing or not active:
+                break
+    if missing:
+        raise SystemExit("Build candidates for these PR inputs: " + ", ".join(missing))
 
 
 def release_image_digest(package, image, rev):
@@ -128,6 +175,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan")
     plan.add_argument("commit")
+    plan.add_argument("--reuse-owner")
     selector = plan.add_mutually_exclusive_group(required=True)
     selector.add_argument("--base")
     selector.add_argument("--image", choices=IMAGES)
@@ -141,21 +189,16 @@ def main():
     gate.add_argument("commit")
     gate.add_argument("base")
     gate.add_argument("owner")
+    gate.add_argument("--head")
     args = parser.parse_args()
     if args.command == "plan":
-        print(json.dumps(get_matrix(args.commit, args.base, args.image), separators=(",", ":")))
+        print(json.dumps(get_matrix(args.commit, args.base, args.image, args.reuse_owner), separators=(",", ":")))
     elif args.command == "digest":
         print(inspect(args.ref) or "")
     elif args.command == "promote":
         promote(args.commit, args.version, args.owner)
     else:
-        missing = [
-            image for image in IMAGES
-            if fingerprint(image, args.commit) != fingerprint(image, args.base)
-            and release_image_digest(f"ghcr.io/{args.owner.lower()}/{image}", image, args.commit) is None
-        ]
-        if missing:
-            raise SystemExit("Build candidates for these PR inputs: " + ", ".join(missing))
+        check_candidates(args.commit, args.base, args.owner, args.head)
 
 
 if __name__ == "__main__":

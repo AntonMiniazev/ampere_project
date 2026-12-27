@@ -213,19 +213,19 @@ class CdcReset:
         self._wait("the recreated CDC topics to be empty", lambda: self.kafka.empty_topics(TOPICS))
         self._set_state("running")
         self._wait("Debezium connector and task to run", self._running)
-        self._wait(
-            "Debezium to activate its PostgreSQL slot",
-            lambda: self._slot_active(engine),
-        )
-
         if preserve_source:
+            # Debezium can export the initial snapshot before it starts WAL streaming.
             self._wait(
                 "Debezium to publish the complete source snapshot",
                 lambda: self._snapshot_available(expected_offsets),
                 timeout=SNAPSHOT_TIMEOUT_SECONDS,
                 interval=10,
             )
-        else:
+        self._wait(
+            "Debezium to activate its PostgreSQL slot",
+            lambda: self._slot_active(engine),
+        )
+        if not preserve_source:
             self._wait(
                 "Debezium to publish initial dimension records",
                 lambda: self.kafka.end_offsets(DIMENSION_TOPICS) == expected_offsets,
