@@ -1,0 +1,49 @@
+version: 2
+sources:
+- name: bronze
+  database: iceberg_bronze
+  schema: bronze
+  tables:
+  - name: stores
+  - name: zones
+  - name: product_categories
+  - name: products
+  - name: assortment
+  - name: costing
+  - name: delivery_type
+  - name: delivery_costing
+  - name: order_statuses
+  - name: clients
+  - name: delivery_resource
+  - name: orders
+  - name: order_product
+  - name: order_status_history
+  - name: payments
+  - name: delivery_tracking
+- name: silver
+  database: iceberg_silver
+  schema: silver
+  tables:
+  - name: budget_orders_sales
+  - name: dim_assortment
+  - name: dim_clients
+  - name: dim_costing
+  - name: dim_delivery_costing
+  - name: dim_delivery_resource
+  - name: dim_delivery_type
+  - name: dim_order_statuses
+  - name: dim_product_categories
+  - name: dim_products
+  - name: dim_stores
+  - name: dim_zones
+  - name: fact_orders
+  - name: fact_order_product
+  - name: fact_payments
+  - name: fact_order_status_history
+  - name: fact_delivery_tracking
+  - name: dim_client_preference_history
+- name: silver_control
+  database: ampere_work
+  schema: silver_control
+  tables:
+  - name: affected_order_ids

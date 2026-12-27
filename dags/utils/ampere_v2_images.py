@@ -16,6 +16,9 @@ def image_override_param(package: str) -> Param:
     )
 
 
-def release_image(package: str) -> str:
+def release_image(package: str, *, override_param: str = "image_override") -> str:
     """Reference the shared version tag through Airflow's template context."""
-    return "{{ params.image_override or ('" + REGISTRY + "/" + package + ":' ~ var.value." + RELEASE_TAG_VARIABLE + ") }}"
+    return (
+        "{{ params." + override_param + " or ('" + REGISTRY + "/" + package
+        + ":' ~ var.value." + RELEASE_TAG_VARIABLE + ") }}"
+    )

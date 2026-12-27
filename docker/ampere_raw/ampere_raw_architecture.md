@@ -45,12 +45,12 @@ Use the bootstrap and generator pattern of packaged defaults, an optional overla
 
 | Input | Authority | Validation owner |
 | --- | --- | --- |
-| Column names, order, precision, nullability and ordered primary keys | `docker/ampere_bootstrap/model/persistence/schema.py::build_schema` | Generate the `ampere_raw` layer in `tools/contracts/ampere_tables.json` v8 with `uv run --frozen python -m tools.contracts.generate_ampere_raw`. Compare it with the live PostgreSQL catalog before accepting an epoch or schema change. |
+| Column names, order, precision, nullability and ordered primary keys | `docker/ampere_bootstrap/model/persistence/schema.py::build_schema` | Generate the `ampere_raw` layer in `tools/contracts/ampere_tables.json` v9 with `uv run --frozen python -m tools.contracts.generate_ampere_raw`. Compare it with the live PostgreSQL catalog before accepting an epoch or schema change. |
 | Kafka key, value and transaction writer schemas | Apicurio artifacts registered by the source converters | Resolve by the ID in each record and validate the Debezium envelope and business mapping. Retain the exact writer schemas for replay. |
-| Capture policy | The generated `ingestion.kind` for each v8 table | At generation time compare the explicit CDC and snapshot inventories with the bootstrap schema. At runtime load `TableSpec.kind`. YAML supplies the topic prefix and processing limits. |
+| Capture policy | The generated `ingestion.kind` for each v9 table | At generation time compare the explicit CDC and snapshot inventories with the bootstrap schema. At runtime load `TableSpec.kind`. YAML supplies the topic prefix and processing limits. |
 | Credentials, endpoints and run arguments | Existing environment and mounted Secret references, Airflow request or explicit notebook inputs | The entrypoint resolves connections and validates the request. No secrets in defaults or notebook outputs. |
 
-The v8 generator shares the nine CDC table names with bootstrap and explicitly assigns the other seven tables to PostgreSQL snapshots. It rejects unclassified tables, overlaps and stale names. The existing `dictionary_snapshot` kind also covers mutable tables such as `assortment` and `delivery_costing`. Spark loads the generated contract at runtime.
+The v9 generator shares the nine CDC table names with bootstrap and explicitly assigns the other seven tables to PostgreSQL snapshots. It rejects unclassified tables, overlaps and stale names. The existing `dictionary_snapshot` kind also covers mutable tables such as `assortment` and `delivery_costing`. Spark loads the generated contract at runtime.
 
 Run the generator with `--check` to detect drift. Package the resolver and contract with Raw. Keep bootstrap out of the Spark runtime.
 
@@ -62,7 +62,7 @@ Registry compatibility controls what producers can register. Ampere separately c
 
 ## 3. Native streaming lifecycle
 
-1. The driver loads the v8 contract. Run nine sequential queries, each subscribing to one business topic, using `<topic_prefix>.ampere_source.<table>`. Exclude `.transaction`, `.message`, heartbeats and unrelated topics. Each query captures its own available end when it starts. Reuse one SparkSession and a fixed executor set. Each table has query planning and checkpoint overhead.
+1. The driver loads the v9 contract. Run nine sequential queries, each subscribing to one business topic, using `<topic_prefix>.ampere_source.<table>`. Exclude `.transaction`, `.message`, heartbeats and unrelated topics. Each query captures its own available end when it starts. Reuse one SparkSession and a fixed executor set. Each table has query planning and checkpoint overhead.
 2. The DAG passes `--checkpoint s3a://ampere-raw/checkpoints/ampere_raw/tables`. Each query appends its table name. Never copy the former combined checkpoint into this layout. Complete bootstrap before migrating. The `_READY` file in the parent directory marks successful catalog bootstrap and contains no offsets.
 3. With a fresh checkpoint Spark uses `startingOffsets=earliest` and creates its own metadata, offset and commit logs. With an existing checkpoint it resumes its recorded progress, including unfinished work. Keep `failOnDataLoss=true`. Never pass ending offsets, persist a second cursor, reset a consumer group or edit checkpoint files.
 4. `trigger(availableNow=True)` fixes an available end for each partition, runs as many micro-batches as required, and terminates. Data arriving beyond those ends waits for the next invocation. The driver calls `awaitTermination()` and propagates failures. A quiet run is valid. The Spark job reads by Kafka offset and does not filter by business date or wait for a PostgreSQL WAL position.
@@ -77,7 +77,7 @@ The driver logs the table, Spark batch ID, batch count for this run and elapsed 
 | Module | Responsibility |
 | --- | --- |
 | `config.py` | Validate Spark, Kafka, Registry, PostgreSQL, Iceberg and streaming settings. Derive the topic prefix from `kafka.topic_prefix` and `postgresql.schema`. |
-| `contracts.py` | Resolve the v8 inventory, keys and business types. |
+| `contracts.py` | Resolve the v9 inventory, keys and business types. |
 | `readers.py` | Construct Kafka, PostgreSQL JDBC and Apicurio clients from injected environment values. Keep bounded sample reads separate from the streaming subscription. |
 | `models.py` | Discover all active topics and key/value writer pairs in one bounded metadata collection per batch. Decode Avro and project Debezium changes. |
 | `writers.py` | Merge CDC events and append observed JDBC changes to Iceberg. |
@@ -113,7 +113,7 @@ Read the binary Kafka key and value. Apicurio uses a magic byte and a four-byte 
 
 Use Debezium `decimal.handling.mode=precise` and `time.precision.mode=connect`. Preserve native dates and decimals. In a UTC Spark session convert Avro timestamp-millis to `TIMESTAMP_NTZ` for timestamp-without-zone fields. Keep the Kafka key for deletes even if the before image is missing. An invalid business record fails its batch. A valid tombstone produces no additional change.
 
-| v8 column | CDC meaning |
+| v9 column | CDC meaning |
 | --- | --- |
 | `_op` | Debezium `r`, `c`, `u`, `d`. Use the after image for reads, creates and updates. |
 | `_event_id` | Within one table and source generation, use operation and physical key plus source LSN, transaction ID and total order for live events. An initial read uses the physical key and `r`. Keep transaction metadata enabled. |
@@ -174,7 +174,7 @@ In `ampere__source__generators__init`, select `ampere_raw` for Raw only or `sour
 
 ## 6. Runtime and placement
 
-Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.4 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. Raw and weekly housekeeping mount `shared-jars/` from the `ivy-cache` PVC read-only on drivers and executors. The [shared classpaths](../../dags/sparkapplications/ampere_shared_jars.jinja) select nine JARs for Raw and three for housekeeping. Spark supplies PySpark and Py4J. Ask Bohr to stage new filenames alongside existing dependencies before updating the classpaths. Retain old files until all dependent workloads have migrated. Both housekeeping tasks use the same `ampere-raw` release as ingestion. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Leave automatic Bronze triggering disabled.
+Use [the dedicated SparkApplication template](../../dags/sparkapplications/ampere_raw_cdc_template.yaml) with the Raw Spark 4.1.4 image, matching Avro/Kafka modules and Iceberg runtime. Run in cluster mode via the safe Spark operator. Raw and weekly housekeeping mount `shared-jars/` from the `ivy-cache` PVC read-only on drivers and executors. The [shared classpaths](../../dags/sparkapplications/ampere_shared_jars.jinja) select nine JARs for Raw and three for housekeeping. Spark supplies PySpark and Py4J. Ask Bohr to stage new filenames alongside existing dependencies before updating the classpaths. Retain old files until all dependent workloads have migrated. Both housekeeping tasks use the same `ampere-raw` release as ingestion. Configure a one-slot `ampere_raw_mutation` pool and set `ampere_pipeline_image_tag` to the coordinated release tag. Keep a single active writer and coordinate manual bootstrap with the scheduler. Keep the scheduled generator paused during manual testing of the new chain.
 
 The [legacy Raw DAG](../../dags/my_dags/ampere__raw_landing__postgres_to_landing__daily.py) renders [journal_to_raw_template.yaml](../../dags/sparkapplications/journal_to_raw_template.yaml) with [node 4 only](../../dags/utils/ampere_dag_config.py) and at most two executors. The load driver requires node3 and both executors require node4. Disable dynamic allocation. The Python bootstrap runs separately in a pod on node4.
 
@@ -196,11 +196,18 @@ Compare representative legacy and v2 workloads by orders, lines, updates, elapse
 
 ## 7. Bronze integration and switch
 
-Implement a separate reader only after approval. Track Bronze progress independently against Iceberg snapshots. Define how to handle transactions split across tables before consuming Raw. Preserve the legacy layer definitions and jobs.
+Daily generator runs pass a committed order sample to Raw. A successful Raw run verifies that sample and publishes
+the UUID and snapshot ID of each table under `checkpoints/ampere_raw/publications/` while holding the mutation
+pool slot. Bronze reads that boundary. A manual Raw run stops after ingestion. The sample checks that CDC has
+advanced for orders. Later loads collect events that arrived after the available offsets of another topic.
 
-Project tracking pickup and delivery from their non-null timestamps into the expected status events (1 pick up, 2 delivery). Deduplicate repeated milestones and handle timestamp corrections and removals. Check status joins, product lineage, delivery type, snapshot dates and point-in-time cost joins. Verify business schemas, grain and totals. Compare incremental Bronze with a full rebuild from the same v2 boundary. Independent generators may produce different orders.
+Bronze applies the latest event per physical key in separate dimensions and facts stages. Bronze and Silver keep
+one tracking row per order. Gold derives delivery measures from the timestamps and keeps all eight public schemas.
+Trigger the full rebuilds manually in Bronze, Silver, Gold order, with verification between layers.
 
-Run a shadow Bronze through Gold comparison and verify Curie refresh compatibility in isolation. Record the final old checkpoint and the new Iceberg snapshot set. Require a separately approved switch with one downstream trigger owner. On rollback disable the new trigger, return to the preserved legacy chain and reconcile intervening dates before resuming. A successful Raw run alone never authorizes cutover.
+Keep the parallel schedule paused during manual testing. Test through Gold before switching the Curie target and
+enabling cache refresh. At cutover drain the legacy chain before unpausing the new generator. For rollback stop the
+new schedule and triggers, restore the previous cache target and reconcile intervening dates.
 
 ## 8. Review invariants
 

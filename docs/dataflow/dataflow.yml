@@ -88,3 +88,23 @@ flows:
     engine: Curie cache refresh
     artifact: Serving cache
     description: Refresh Curie after a successful Gold publish.
+
+# DAG factories declare their schedules and handoffs outside the individual DAG files.
+ampere_pipeline:
+  manual_rebuilds:
+    - ampere__bronze__raw_to_iceberg__full_rebuild
+    - ampere__silver__dbt_duckdb__full_rebuild
+    - ampere__gold__dbt_duckdb__full_rebuild
+  daily_handoffs:
+    ampere__raw__source_to_iceberg:
+      target: ampere__bronze__raw_to_iceberg__daily
+      condition: daily generation with CDC sample verified
+    ampere__bronze__raw_to_iceberg__daily:
+      target: ampere__silver__dbt_duckdb__daily
+      condition: both Bronze stages published
+    ampere__silver__dbt_duckdb__daily:
+      target: ampere__gold__dbt_duckdb__daily
+      condition: Silver published
+    ampere__gold__dbt_duckdb__daily:
+      target: ampere__curie__cache__daily
+      condition: Gold published and cache cutover enabled

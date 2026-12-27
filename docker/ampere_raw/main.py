@@ -3,8 +3,9 @@
 import json
 import logging
 import os
+import re
 from argparse import ArgumentParser
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
@@ -24,6 +25,7 @@ from ampere_raw.readers import (
 )
 from ampere_raw.writers import merge_events, write_snapshot
 from tools.contracts.ampere_contract import load_contract
+from tools.contracts.spark_conformance import _active_metadata
 
 logger = logging.getLogger("ampere_raw")
 
@@ -132,6 +134,51 @@ def merge_checkpoint(spark: SparkSession, root: str, name: str, topic: str) -> t
         reader.close()
 
 
+def publish_boundary(spark: SparkSession, config: RawConfig, checkpoint: str, publication_id: str) -> None:
+    """Seal daily inputs under the reset-owned prefix before releasing the Airflow pool."""
+    root = "s3a://ampere-raw/checkpoints/ampere_raw"
+    if checkpoint.rstrip("/") != f"{root}/tables" or not re.fullmatch(r"[0-9a-f]{64}", publication_id):
+        raise ValueError("Invalid daily publication location or ID")
+    path = spark._jvm.org.apache.hadoop.fs.Path(f"{root}/publications/{publication_id}.json")
+    fs = path.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
+    if fs.exists(path):
+        # The previous attempt may have succeeded before Airflow lost the driver.
+        return
+    versions = {}
+    for spec in load_contract().layer_tables("ampere_raw"):
+        target = f"{config.iceberg.catalog}.{config.iceberg.namespace}.{spec.name}"
+        metadata = _active_metadata(spark, target)
+        snapshot = metadata.get("current-snapshot-id")
+        versions[spec.name] = {
+            "uuid": metadata["table-uuid"],
+            "snapshot_id": None if snapshot == -1 else snapshot,
+        }
+    body = json.dumps(versions, sort_keys=True).encode("utf-8")
+    stream = fs.create(path, False)
+    try:
+        stream.write(bytearray(body))
+    finally:
+        stream.close()
+
+
+def require_cdc_ready(spark: SparkSession, config: RawConfig, env: dict[str, str]) -> None:
+    """Check the committed day's sample without counting or joining all CDC topics."""
+    day = date.fromisoformat(env["AMPERE_RAW_SAMPLE_ORDER_DATE"])
+    sample = env["AMPERE_RAW_SAMPLE_ORDER_ID"]
+    if sample == "":
+        logger.info("Committed generation had no orders on %s", day)
+        return
+    order_id = int(sample)
+    if order_id <= 0:
+        raise ValueError("Invalid generated order ID")
+    target = config.iceberg
+    orders = spark.table(f"{target.catalog}.{target.namespace}.orders")
+    match = orders.where((orders.id == order_id) & (orders.order_date == day) & (orders._op != "d"))
+    if match.isEmpty():
+        raise RuntimeError(f"Daily CDC sample missing for {day}. Retry Raw from its checkpoints.")
+    logger.info("Daily CDC sample present for %s", day)
+
+
 def run_snapshots(spark: SparkSession, config: RawConfig, options: dict[str, str]) -> None:
     """Read and publish one table at a time, even when the CDC stream was quiet."""
     for spec in dictionary_specs(build_specs(load_contract())).values():
@@ -152,6 +199,7 @@ def main() -> None:
     parser.add_argument("--profile", choices=("backfill", "daily"))
     parser.add_argument("--config", type=Path)
     parser.add_argument("--checkpoint", required=True)
+    parser.add_argument("--require-cdc-ready", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logger.setLevel(logging.INFO)
@@ -183,7 +231,11 @@ def main() -> None:
         options = postgres_options(os.environ)
         run_stream(reader, registry, config, args.checkpoint)
         spark.conf.set("spark.sql.adaptive.enabled", "true")
+        if args.require_cdc_ready:
+            require_cdc_ready(spark, config, os.environ)
         run_snapshots(spark, config, options)
+        if args.require_cdc_ready:
+            publish_boundary(spark, config, args.checkpoint, os.environ["AMPERE_RAW_PUBLICATION_ID"])
     finally:
         spark.stop()
 

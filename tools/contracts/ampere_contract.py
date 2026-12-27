@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 
-CONTRACT_VERSION = 8
+CONTRACT_VERSION = 9
 LEGACY_LAYERS = ("raw", "bronze", "silver", "gold")
-LAYERS = (*LEGACY_LAYERS, "ampere_raw")
+RAW_LAYERS = (*LEGACY_LAYERS, "ampere_raw")
+LAYERS = (*RAW_LAYERS, "ampere_bronze", "ampere_silver", "ampere_gold")
 EVENT_COLUMNS = (("_op", "string"), ("_event_id", "string"), ("_source_order", "string"))
 DEFAULT_CONTRACT_PATH = Path(__file__).with_name("ampere_tables.json")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -365,9 +366,9 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
         raise ContractError(f"Cannot read contract {contract_path}: {exc}") from exc
     root = _object(raw, "contract")
     version = root.get("contract_version")
-    if type(version) is not int or version not in (7, CONTRACT_VERSION):
-        _fail("contract_version", f"expected 7 or {CONTRACT_VERSION}")
-    expected_layers = LEGACY_LAYERS if version == 7 else LAYERS
+    if type(version) is not int or version not in (7, 8, CONTRACT_VERSION):
+        _fail("contract_version", f"expected 7, 8 or {CONTRACT_VERSION}")
+    expected_layers = {7: LEGACY_LAYERS, 8: RAW_LAYERS, CONTRACT_VERSION: LAYERS}[version]
     catalog = _object(root.get("catalog"), "catalog")
     ampere = _object(catalog.get("ampere"), "catalog.ampere")
     layers = _object(ampere.get("layers"), "catalog.ampere.layers")
@@ -452,7 +453,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
                 if item.get("direction", "asc") not in {"asc", "desc"}:
                     _fail(f"{item_path}.direction", "must be asc or desc")
             write = _merge(profile.get("write", {}), table_profile.get("write", {}))
-            publication = _validate_publication(layer, table_path, table.get("publication"), names)
+            publication = _validate_publication(layer.removeprefix("ampere_"), table_path, table.get("publication"), names)
             ingestion = None
             if layer == "raw":
                 ingestion = _validate_ingestion(
@@ -463,7 +464,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
                 ingestion = _validate_ampere_raw(table_path, name, table.get("ingestion"), columns)
             elif table.get("ingestion") is not None:
                 _fail(f"{table_path}.ingestion", "is supported only for Raw tables")
-            if layer in {"silver", "gold"}:
+            if layer.removeprefix("ampere_") in {"silver", "gold"}:
                 if write.get("distribution", "none") != "none":
                     _fail(
                         f"{table_path}.write.distribution",

@@ -15,8 +15,10 @@ from utils.ampere_airflow_shared_configs import (
 )
 
 from utils.ampere_v2_images import image_override_param
+from utils.ampere_daily_sample import SAMPLE_COMMAND
 
 DAG_ID = "ampere__source__generators__daily"
+RUN_DATE = "{{ params.run_date or dag_run.run_after.strftime('%Y-%m-%d') }}"
 
 default_args = {
     "owner": "airflow",
@@ -53,7 +55,7 @@ with DAG(
         arguments=[
             "--target-from-env",
             "--run-date",
-            "{{ params.run_date or dag_run.run_after.strftime('%Y-%m-%d') }}",
+            RUN_DATE,
         ],
         container_resources=V1ResourceRequirements(
             requests={"cpu": "3", "memory": "4Gi"},
@@ -62,12 +64,33 @@ with DAG(
         **SOURCE_POD_DEFAULTS,
     )
 
+    sample_order = KubernetesPodOperator(
+        task_id="read__generation_cdc_sample",
+        name="ampere-generation-cdc-sample",
+        image=GENERATOR_IMAGE,
+        cmds=["python", "-c"],
+        arguments=[SAMPLE_COMMAND, RUN_DATE],
+        env_vars=GENERATOR_ENV.copy(),
+        secrets=pod_secrets(DAG_ID),
+        image_pull_secrets=pod_image_pull_secrets(DAG_ID),
+        do_xcom_push=True,
+        container_resources=V1ResourceRequirements(
+            requests={"cpu": "100m", "memory": "128Mi"},
+            limits={"cpu": "500m", "memory": "512Mi"},
+        ),
+        **SOURCE_POD_DEFAULTS,
+    )
+
     trigger_raw = TriggerDagRunOperator(
         task_id="trigger__raw__source_to_iceberg",
         trigger_dag_id="ampere__raw__source_to_iceberg",
         trigger_run_id="daily__{{ dag_run.run_id }}",
+        conf={
+            "intent": "daily_generation",
+            "cdc_sample": "{{ ti.xcom_pull(task_ids='read__generation_cdc_sample') | tojson }}",
+        },
         skip_when_already_exists=True,
         wait_for_completion=False,
     )
 
-    generate_data >> trigger_raw
+    generate_data >> sample_order >> trigger_raw

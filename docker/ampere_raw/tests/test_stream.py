@@ -1,5 +1,6 @@
 """Exercise the Raw stream contract without accessing Kafka or production storage."""
 
+import json
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -8,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import yaml
 from ampere_raw.config import load_config
-from ampere_raw.main import merge_checkpoint, run_stream
+from ampere_raw.main import merge_checkpoint, publish_boundary, require_cdc_ready, run_stream
 from ampere_raw.models import discover_schemas
 from ampere_raw.readers import KafkaReader
 from jinja2 import Environment, FileSystemLoader
@@ -163,12 +164,60 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(spec["arguments"], [params.get("maintenance_action", "housekeeping"), "--dry-run"])
             self.assert_shared_jars(spec, 3)
 
+    @patch("ampere_raw.main._active_metadata")
+    def test_daily_boundary_is_immutable_and_includes_empty_tables(self, metadata):
+        spark = MagicMock()
+        path = spark._jvm.org.apache.hadoop.fs.Path.return_value
+        fs = path.getFileSystem.return_value
+        fs.exists.side_effect = [False, True]
+        metadata.return_value = {"table-uuid": "uuid", "current-snapshot-id": -1}
+        checkpoint = "s3a://ampere-raw/checkpoints/ampere_raw/tables"
+        for _ in range(2):
+            publish_boundary(spark, load_config(), checkpoint, "a" * 64)
+        fs.create.assert_called_once_with(path, False)
+        versions = json.loads(fs.create.return_value.write.call_args.args[0])
+        self.assertEqual(len(versions), 16)
+        self.assertEqual(versions["orders"], {"uuid": "uuid", "snapshot_id": None})
+        self.assertEqual(metadata.call_count, 16)
+        with self.assertRaises(ValueError):
+            publish_boundary(spark, load_config(), checkpoint, "../other")
+
+    def test_daily_sample_gates_publication(self):
+        spark = MagicMock()
+        config = load_config()
+        env = {"AMPERE_RAW_SAMPLE_ORDER_DATE": "2026-01-05", "AMPERE_RAW_SAMPLE_ORDER_ID": ""}
+        require_cdc_ready(spark, config, env)
+        spark.table.assert_not_called()
+        env["AMPERE_RAW_SAMPLE_ORDER_ID"] = "10"
+        result = spark.table.return_value.where.return_value
+        result.isEmpty.side_effect = [True, False]
+        with self.assertRaisesRegex(RuntimeError, "sample missing"):
+            require_cdc_ready(spark, config, env)
+        require_cdc_ready(spark, config, env)
+        self.assertEqual(result.isEmpty.call_count, 2)
+
+    def test_daily_template_requires_readiness(self):
+        task = MagicMock()
+        task.xcom_pull.return_value = {"order_id": "42", "order_date": "2026-01-05"}
+        rendered = TEMPLATES.get_template("ampere_raw_cdc_template.yaml").render(
+            raw={}, params={"image_override": None}, ti=task,
+            dag_run={"conf": {"intent": "daily_generation"}, "dag_id": "raw", "run_id": "daily"},
+            publication_id=lambda dag, run: "test",
+            var={"value": {"ampere_pipeline_image_tag": "v1.3.0"}},
+        )
+        spec = yaml.safe_load(rendered)["spec"]
+        self.assertIn("--require-cdc-ready", spec["arguments"])
+        env = {item["name"]: item.get("value") for item in spec["driver"]["env"]}
+        self.assertEqual(env["AMPERE_RAW_SAMPLE_ORDER_ID"], "42")
+        self.assertEqual(env["AMPERE_RAW_SAMPLE_ORDER_DATE"], "2026-01-05")
+
     def test_required_placement_on_both_roles(self):
         render = TEMPLATES.get_template("ampere_raw_cdc_template.yaml")
         candidate = f"ghcr.io/antonminiazev/ampere-raw@sha256:{'a' * 64}"
         for override in (None, candidate):
             rendered = render.render(
                 raw={},
+                dag_run={"conf": {}},
                 params={"image_override": override},
                 var={"value": {"ampere_pipeline_image_tag": "v1.2.14"}},
             )

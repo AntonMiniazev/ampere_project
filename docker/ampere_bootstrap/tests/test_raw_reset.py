@@ -108,3 +108,25 @@ def test_supported_bronze_upgrade_preserves_table_identity(tmp_path):
     assert after.metadata.table_uuid == before.metadata.table_uuid
     assert tuple(field.name for field in after.schema().fields) == target.column_names
     assert all(not field.required for field in after.schema().fields[-6:])
+
+@pytest.mark.parametrize("layer", ["bronze", "silver", "gold"])
+def test_downstream_initialization_is_scoped(monkeypatch, layer):
+    from ampere_bootstrap import initialize_downstream
+
+    warehouse = f"ampere-{layer}"
+    catalog = Mock(properties={"warehouse": warehouse})
+    catalog.name = warehouse
+    open_catalog = Mock(return_value=catalog)
+    ensure_table = Mock()
+    monkeypatch.setattr(initialize_downstream, "open_catalog", open_catalog)
+    monkeypatch.setattr(initialize_downstream, "ensure_table", ensure_table)
+    key = f"ICEBERG_{layer.upper()}_WAREHOUSE"
+    monkeypatch.setenv(key, layer)
+    with pytest.raises(ValueError, match="must select"):
+        initialize_downstream.initialize(f"ampere_{layer}")
+    open_catalog.assert_not_called()
+    monkeypatch.setenv(key, warehouse)
+    initialize_downstream.initialize(f"ampere_{layer}")
+    catalog.create_namespace_if_not_exists.assert_called_once_with(f"ampere_{layer}")
+    assert ensure_table.call_count == {"bronze": 16, "silver": 18, "gold": 8}[layer]
+    assert all(call.args[1].namespace == f"ampere_{layer}" for call in ensure_table.call_args_list)
