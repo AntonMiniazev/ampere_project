@@ -7,6 +7,8 @@ on:
       - "docker/ampere_bootstrap/**"
       - "docker/ampere_generator/**"
       - "docker/ampere_raw/**"
+      - "docker/ampere_bronze/**"
+      - "docker/ampere_dbt/**"
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -19,6 +21,8 @@ on:
           - ampere-bootstrap
           - ampere-generator
           - ampere-raw
+          - ampere-bronze
+          - ampere-dbt
       commit_sha:
         description: Optional commit on the selected branch (defaults to its tip)
         type: string
@@ -120,6 +124,11 @@ jobs:
         if: steps.candidate.outputs.digest == ''
         with:
           python-version: "3.14"
+      - uses: actions/setup-java@v4
+        if: steps.candidate.outputs.digest == '' && matrix.image == 'ampere-bronze'
+        with:
+          distribution: temurin
+          java-version: "17"
       - name: Run component checks
         if: steps.candidate.outputs.digest == ''
         env:
@@ -128,6 +137,13 @@ jobs:
           python -m pip install uv==0.13.5
           uv sync --locked --all-packages
           uv run --no-sync ruff check --config pyproject.toml "$FOLDER"
+          case "$FOLDER" in
+            docker/ampere_bronze) export PYTHONPATH=docker ;;
+            docker/ampere_dbt)
+              export PYTHONPATH="$FOLDER"
+              export AMPERE_DBT_TEST_COMMAND="uvx --from $(sed -n '/^dbt==/p' "$FOLDER/requirements.txt") dbt"
+              ;;
+          esac
           uv run --no-sync --with jinja2 python -m pytest "$FOLDER/tests" -q --tb=short
       - uses: docker/build-push-action@v6
         if: steps.candidate.outputs.digest == ''
@@ -159,6 +175,13 @@ jobs:
               docker run --rm --entrypoint python "$CANDIDATE" -c \
                 'from ampere_raw.config import load_config; load_config()'
               ;;
+            ampere-bronze)
+              docker run --rm --entrypoint python "$CANDIDATE" -m ampere_bronze.main --help
+              ;;
+            ampere-dbt)
+              docker run --rm --entrypoint python "$CANDIDATE" -m unittest discover -s /app/tests
+              ;;
+            *) exit 1 ;;
           esac
           docker push "$CANDIDATE"
       - name: Verify and report the published digest

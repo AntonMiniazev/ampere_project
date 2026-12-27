@@ -15,7 +15,7 @@ class RawContractTests(unittest.TestCase):
         contract = load_contract()
         tables = contract.layer_tables("ampere_raw")
         self.assertEqual(len(tables), 16)
-        self.assertEqual(contract.layer_inventory["total"], 75)
+        self.assertEqual(contract.layer_inventory["total"], 117)
         captured = {t.name for t in tables if t.ingestion["kind"] == "wal_cdc"}
         self.assertEqual(captured, set(TABLES))
         for name in ("assortment", "delivery_costing"):

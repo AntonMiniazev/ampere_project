@@ -1,4 +1,4 @@
-"""Regenerate only the ampere_raw layer of the canonical Iceberg contract."""
+"""Regenerate the Ampere pipeline layers of the canonical Iceberg contract."""
 
 import argparse
 import json
@@ -66,10 +66,48 @@ def validate_capture_policy(source_names: set[str]) -> None:
         )
 
 
+def generate_downstream(catalog: dict) -> None:
+    """Materialize independent downstream contracts, preserving the public Gold interface."""
+    layers = catalog["layers"]
+    bronze = layers["ampere_bronze"] = {}
+    catalog["physical_profiles"]["ampere_current"] = deepcopy(catalog["physical_profiles"][PROFILE])
+    for name, raw in layers["ampere_raw"].items():
+        layout = {"profile": "ampere_current"}
+        if name in MONTH_COLUMNS and name != "delivery_tracking":
+            layout["partition_spec"] = [{"source": MONTH_COLUMNS[name], "transform": "months"}]
+        bronze[name] = {
+            "columns": [
+                {key: col[key] for key in ("name", "type_text", "position")}
+                for col in raw["columns"] if not col["name"].startswith("_")
+            ],
+            "profile": {"physical_layout": layout},
+        }
+
+    silver = layers["ampere_silver"] = deepcopy(layers["silver"])
+    layers["ampere_gold"] = deepcopy(layers["gold"])
+    silver["dim_products"]["columns"].insert(1, {"name": "product_key", "type_text": "int"})
+    silver["fact_orders"]["columns"].append({"name": "delivery_type_id", "type_text": "int"})
+
+    tracking = silver["fact_delivery_tracking"]
+    tracking["columns"][8:11] = [
+        {"name": "status", "type_text": "string"},
+        *({"name": name, "type_text": "timestamp_ntz"} for name in ("assigned_at", "picked_up_at", "delivered_at")),
+    ]
+    del tracking["columns"][0]
+    tracking["publication"]["merge_keys"] = ["order_id"]
+    history = silver["dim_client_preference_history"]
+    history["columns"][6:9] = [{"name": "transition_order", "type_text": "int"}]
+    history["publication"]["merge_keys"] = ["client_id", "transition_order"]
+    history["publication"]["source_completeness"]["daily_refresh"] = "full_snapshot"
+    for definition in silver.values():
+        for position, column in enumerate(definition["columns"], 1):
+            column["position"] = position
+
+
 def generate(document: dict) -> None:
     """Refresh generated definitions in place without rewriting legacy policies."""
-    if type(document["contract_version"]) is not int or document["contract_version"] not in (7, CONTRACT_VERSION):
-        raise ValueError("Expected a v7 or v8 source contract")
+    if type(document["contract_version"]) is not int or document["contract_version"] not in (7, 8, CONTRACT_VERSION):
+        raise ValueError("Expected a v7, v8 or v9 source contract")
     catalog = document["catalog"]["ampere"]
     tables = {}
     postgres = dialect()
@@ -118,8 +156,10 @@ def generate(document: dict) -> None:
             "manifest_count_threshold": 100,
         },
     }
+    generate_downstream(catalog)
     inventory = catalog["table_inventory"]
-    inventory["ampere_raw"] = len(tables)
+    for layer, definitions in catalog["layers"].items():
+        inventory[layer] = len(definitions)
     inventory["total"] = sum(len(layer) for layer in catalog["layers"].values())
 
 
@@ -134,7 +174,7 @@ def main() -> None:
         generated = deepcopy(original)
         generate(generated)
         if original != generated:
-            parser.error("ampere_raw is stale. Regenerate the canonical contract.")
+            parser.error("Ampere pipeline contract is stale. Regenerate the canonical contract.")
         return
     generate(original)
     with NamedTemporaryFile(dir=args.contract.parent, delete=False) as output:

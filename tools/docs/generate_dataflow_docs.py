@@ -448,7 +448,9 @@ def trigger_condition(source: str, target: str, trigger: dict[str, Any]) -> str:
     trigger_rule = str(trigger.get("trigger_rule") or "all_success")
     wait = trigger.get("wait_for_completion")
     parts: list[str] = []
-    if trigger_rule != "all_success":
+    if trigger.get("condition"):
+        parts.append(trigger["condition"])
+    elif trigger_rule != "all_success":
         parts.append(f"trigger_rule={trigger_rule}")
     else:
         parts.append("upstream success")
@@ -471,6 +473,23 @@ def write_airflow_dag_orchestration() -> None:
     dags = [parse_airflow_dag_file(path) for path in dag_files]
     dag_by_id = {dag["dag_id"]: dag for dag in dags}
 
+    pipeline = load_yaml(DATAFLOW_PATH)["ampere_pipeline"]
+    for dag_id in pipeline["manual_rebuilds"]:
+        dag_by_id[dag_id]["schedule"] = "manual"
+    for source, edge in pipeline["daily_handoffs"].items():
+        target = edge["target"]
+        dag_by_id[source]["triggers"].append({
+            "task_id": f"trigger__{target.split('__')[1]}__daily",
+            "target": target,
+            "condition": edge["condition"],
+            "wait_for_completion": False,
+        })
+        dag_by_id[target]["schedule"] = "upstream or manual"
+    for dag in dags:
+        if dag["dag_id"] in pipeline["manual_rebuilds"] or dag["schedule"] == "upstream or manual":
+            _, layer, system, mode = dag["dag_id"].split("__")
+            dag["tags"] = ["generation:v2", "format:iceberg", f"layer:{layer}", f"system:{system}", f"mode:{mode}"]
+
     lines = [
         "flowchart TD",
         '    START(["Scheduled daily start<br/>04:15"])',
@@ -483,6 +502,7 @@ def write_airflow_dag_orchestration() -> None:
     daily_id = "ampere__pre_raw__generators__daily"
     if daily_id in dag_by_id:
         lines.append(f"    START --> {node_id(daily_id, 'D')}")
+    lines.append(f"    START -. after cutover .-> {node_id('ampere__source__generators__daily', 'D')}")
     for dag in dags:
         source_id = dag["dag_id"]
         for trigger in dag["triggers"]:
@@ -509,9 +529,9 @@ def write_airflow_dag_orchestration() -> None:
     md_lines = [
         "# Airflow DAG orchestration",
         "",
-        "This page is generated from `dags/my_dags/*.py`. During the Raw/Bronze migration, automatic handoffs stop at Bronze; Silver, Gold, and Curie remain manual recovery entrypoints.",
+        "Generated from the DAG definitions and `docs/dataflow/dataflow.yml`. The diagram shows configured handoffs independent of live pause state.",
         "",
-        "The scheduled generator starts the daily chain through Raw and Bronze. Automatic Bronze-to-Silver, Silver-to-Gold, and Gold-to-Curie handoffs are disabled while Raw/Bronze history is migrated and validated. Silver, Gold, and Curie DAGs remain available for manual runs after explicit owner approval. Catalog initialization is a manual entrypoint.",
+        "Keep the parallel generator paused during manual testing. Run each full rebuild separately in Bronze, Silver, Gold order. Daily runs stop at Gold until Curie cutover.",
         "",
         "```mermaid",
         mermaid.rstrip(),

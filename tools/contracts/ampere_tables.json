@@ -1,5 +1,5 @@
 {
-  "contract_version": 8,
+  "contract_version": 9,
   "contract_status": "implemented_not_deployed",
   "catalog": {
     "ampere": {
@@ -7719,6 +7719,2316 @@
               ]
             }
           }
+        },
+        "ampere_bronze": {
+          "stores": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "zones": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "zone_name",
+                "type_text": "string",
+                "position": 3
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "product_categories": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 2
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "products": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "product_key",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "price",
+                "type_text": "decimal(10,2)",
+                "position": 4
+              },
+              {
+                "name": "unit_type",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "chance",
+                "type_text": "decimal(4,2)",
+                "position": 7
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 8
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "assortment": {
+            "columns": [
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "costing": {
+            "columns": [
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "avg_cost",
+                "type_text": "decimal(10,2)",
+                "position": 4
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "delivery_type": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 2
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "delivery_costing": {
+            "columns": [
+              {
+                "name": "zone_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "tariff",
+                "type_text": "decimal(4,2)",
+                "position": 3
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "order_statuses": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_status",
+                "type_text": "string",
+                "position": 2
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "clients": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "fullname",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "preferred_store_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "registration_date",
+                "type_text": "date",
+                "position": 4
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 5
+              },
+              {
+                "name": "churned",
+                "type_text": "boolean",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "delivery_resource": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "fullname",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "created_at",
+                "type_text": "date",
+                "position": 5
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 6
+              },
+              {
+                "name": "active_flag",
+                "type_text": "boolean",
+                "position": 7
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          },
+          "orders": {
+            "columns": [
+              {
+                "name": "id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "order_source_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "order_zone_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "preferred_zone_id_at_order",
+                "type_text": "int",
+                "position": 7
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 8
+              },
+              {
+                "name": "total_amount",
+                "type_text": "decimal(12,4)",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current",
+                "partition_spec": [
+                  {
+                    "source": "order_date",
+                    "transform": "months"
+                  }
+                ]
+              }
+            }
+          },
+          "order_product": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 2
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "quantity",
+                "type_text": "decimal(6,2)",
+                "position": 4
+              },
+              {
+                "name": "sales_price",
+                "type_text": "decimal(10,2)",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current",
+                "partition_spec": [
+                  {
+                    "source": "order_date",
+                    "transform": "months"
+                  }
+                ]
+              }
+            }
+          },
+          "order_status_history": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_status_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "status_datetime",
+                "type_text": "timestamp_ntz",
+                "position": 3
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current",
+                "partition_spec": [
+                  {
+                    "source": "status_datetime",
+                    "transform": "months"
+                  }
+                ]
+              }
+            }
+          },
+          "payments": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "amount",
+                "type_text": "decimal(12,4)",
+                "position": 2
+              },
+              {
+                "name": "method",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "payment_status",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "payment_date",
+                "type_text": "date",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current",
+                "partition_spec": [
+                  {
+                    "source": "payment_date",
+                    "transform": "months"
+                  }
+                ]
+              }
+            }
+          },
+          "delivery_tracking": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "courier_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "status",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "assigned_at",
+                "type_text": "timestamp_ntz",
+                "position": 4
+              },
+              {
+                "name": "picked_up_at",
+                "type_text": "timestamp_ntz",
+                "position": 5
+              },
+              {
+                "name": "delivered_at",
+                "type_text": "timestamp_ntz",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "ampere_current"
+              }
+            }
+          }
+        },
+        "ampere_silver": {
+          "budget_orders_sales": {
+            "columns": [
+              {
+                "name": "budget_name",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "budget_date",
+                "type_text": "date",
+                "position": 2
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "orders_budget_daily",
+                "type_text": "decimal(12,4)",
+                "position": 4
+              },
+              {
+                "name": "sales_amount_daily",
+                "type_text": "decimal(12,4)",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "budget_name",
+                "budget_date",
+                "store_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_assortment": {
+            "columns": [
+              {
+                "name": "assortment_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 8
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 10
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "assortment_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_clients": {
+            "columns": [
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "client_full_name",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "preferred_store_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "preferred_store_name",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "registration_date",
+                "type_text": "date",
+                "position": 5
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 6
+              },
+              {
+                "name": "is_churned",
+                "type_text": "boolean",
+                "position": 7
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 8
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 10
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "client_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_costing": {
+            "columns": [
+              {
+                "name": "costing_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "avg_cost",
+                "type_text": "decimal(10,2)",
+                "position": 6
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 7
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 8
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 9
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 10
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 11
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "costing_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_delivery_costing": {
+            "columns": [
+              {
+                "name": "delivery_costing_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "zone_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "zone_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "tariff",
+                "type_text": "decimal(10,2)",
+                "position": 6
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 7
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "delivery_costing_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_delivery_resource": {
+            "columns": [
+              {
+                "name": "delivery_resource_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "delivery_resource_name",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "created_at",
+                "type_text": "date",
+                "position": 7
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 8
+              },
+              {
+                "name": "is_active",
+                "type_text": "boolean",
+                "position": 9
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 10
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 11
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 12
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "delivery_resource_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_delivery_type": {
+            "columns": [
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 3
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "delivery_type_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_order_statuses": {
+            "columns": [
+              {
+                "name": "order_status_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_status",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 3
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "order_status_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_product_categories": {
+            "columns": [
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 3
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 5
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "category_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_products": {
+            "columns": [
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "product_key",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "unit_price",
+                "type_text": "decimal(10,2)",
+                "position": 4
+              },
+              {
+                "name": "unit_type",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "selection_weight",
+                "type_text": "decimal(8,2)",
+                "position": 8
+              },
+              {
+                "name": "valid_from",
+                "type_text": "date",
+                "position": 9
+              },
+              {
+                "name": "valid_to",
+                "type_text": "date",
+                "position": 10
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 11
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 12
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 13
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "product_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_stores": {
+            "columns": [
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 4
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 6
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "store_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_zones": {
+            "columns": [
+              {
+                "name": "zone_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "store_city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "zone_name",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 6
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "zone_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "fact_orders": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 2
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "client_full_name",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "client_is_churned",
+                "type_text": "boolean",
+                "position": 5
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "order_source_id",
+                "type_text": "int",
+                "position": 8
+              },
+              {
+                "name": "total_amount",
+                "type_text": "decimal(12,4)",
+                "position": 9
+              },
+              {
+                "name": "ordered_quantity",
+                "type_text": "decimal(38,2)",
+                "position": 10
+              },
+              {
+                "name": "line_sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 11
+              },
+              {
+                "name": "line_count",
+                "type_text": "bigint",
+                "position": 12
+              },
+              {
+                "name": "latest_order_status_id",
+                "type_text": "int",
+                "position": 13
+              },
+              {
+                "name": "latest_order_status",
+                "type_text": "string",
+                "position": 14
+              },
+              {
+                "name": "latest_status_datetime",
+                "type_text": "timestamp_ntz",
+                "position": 15
+              },
+              {
+                "name": "amount_matches_lines",
+                "type_text": "boolean",
+                "position": 16
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 17
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 18
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 19
+              },
+              {
+                "name": "order_zone_id",
+                "type_text": "int",
+                "position": 20
+              },
+              {
+                "name": "preferred_zone_id_at_order",
+                "type_text": "int",
+                "position": 21
+              },
+              {
+                "name": "delivery_type_id",
+                "type_text": "int",
+                "position": 22
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_fact",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "order_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "partial",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "fact_order_product": {
+            "columns": [
+              {
+                "name": "fact_order_product_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "category_id",
+                "type_text": "int",
+                "position": 8
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "quantity",
+                "type_text": "decimal(10,2)",
+                "position": 10
+              },
+              {
+                "name": "sales_price",
+                "type_text": "decimal(10,2)",
+                "position": 11
+              },
+              {
+                "name": "line_sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 12
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 13
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 14
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 15
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_fact",
+                "partition_spec": [
+                  {
+                    "source": "order_date",
+                    "transform": "identity"
+                  }
+                ],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "fact_order_product_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "partial",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "fact_payments": {
+            "columns": [
+              {
+                "name": "fact_payments_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "payment_date",
+                "type_text": "date",
+                "position": 6
+              },
+              {
+                "name": "payment_amount",
+                "type_text": "decimal(12,4)",
+                "position": 7
+              },
+              {
+                "name": "payment_method",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "payment_status",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "latest_order_status",
+                "type_text": "string",
+                "position": 10
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 11
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 12
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 13
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_fact",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "fact_payments_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "partial",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "fact_order_status_history": {
+            "columns": [
+              {
+                "name": "fact_order_status_history_key",
+                "type_text": "string",
+                "position": 1
+              },
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "order_status_id",
+                "type_text": "int",
+                "position": 6
+              },
+              {
+                "name": "order_status",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "status_datetime",
+                "type_text": "timestamp_ntz",
+                "position": 8
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 9
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 10
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 11
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_fact",
+                "partition_spec": [
+                  {
+                    "source": "order_date",
+                    "transform": "identity"
+                  }
+                ],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "fact_order_status_history_key"
+              ],
+              "source_completeness": {
+                "daily_refresh": "partial",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "fact_delivery_tracking": {
+            "columns": [
+              {
+                "name": "order_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "order_date",
+                "type_text": "date",
+                "position": 2
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 3
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 4
+              },
+              {
+                "name": "courier_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "delivery_resource_name",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "status",
+                "type_text": "string",
+                "position": 8
+              },
+              {
+                "name": "assigned_at",
+                "type_text": "timestamp_ntz",
+                "position": 9
+              },
+              {
+                "name": "picked_up_at",
+                "type_text": "timestamp_ntz",
+                "position": 10
+              },
+              {
+                "name": "delivered_at",
+                "type_text": "timestamp_ntz",
+                "position": 11
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 12
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 13
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 14
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_fact",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "order_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "partial",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "dim_client_preference_history": {
+            "columns": [
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 1
+              },
+              {
+                "name": "preferred_store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "registration_date",
+                "type_text": "date",
+                "position": 3
+              },
+              {
+                "name": "updated_at",
+                "type_text": "date",
+                "position": 4
+              },
+              {
+                "name": "is_churned",
+                "type_text": "boolean",
+                "position": 5
+              },
+              {
+                "name": "effective_from",
+                "type_text": "date",
+                "position": 6
+              },
+              {
+                "name": "transition_order",
+                "type_text": "int",
+                "position": 7
+              },
+              {
+                "name": "_silver_build_ts",
+                "type_text": "timestamp_ntz",
+                "position": 8
+              },
+              {
+                "name": "_silver_model_name",
+                "type_text": "string",
+                "position": 9
+              },
+              {
+                "name": "_silver_run_id",
+                "type_text": "string",
+                "position": 10
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "silver_dimension",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "client_id",
+                "transition_order"
+              ],
+              "source_completeness": {
+                "daily_refresh": "full_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          }
+        },
+        "ampere_gold": {
+          "marketing_sales_budget_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 5
+              },
+              {
+                "name": "order_count",
+                "type_text": "bigint",
+                "position": 6
+              },
+              {
+                "name": "budget_sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 7
+              },
+              {
+                "name": "budget_order_count",
+                "type_text": "decimal(14,4)",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "marketing_product_sales_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 8
+              },
+              {
+                "name": "order_count",
+                "type_text": "bigint",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id",
+                "product_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "marketing_category_sales_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 5
+              },
+              {
+                "name": "sales_amount",
+                "type_text": "decimal(14,4)",
+                "position": 6
+              },
+              {
+                "name": "order_count",
+                "type_text": "bigint",
+                "position": 7
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id",
+                "category_name"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "marketing_client_metrics_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "active_client_count",
+                "type_text": "bigint",
+                "position": 5
+              },
+              {
+                "name": "new_client_count",
+                "type_text": "bigint",
+                "position": 6
+              },
+              {
+                "name": "client_base_start",
+                "type_text": "bigint",
+                "position": 7
+              },
+              {
+                "name": "churned_clients",
+                "type_text": "bigint",
+                "position": 8
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "marketing_active_client_month": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "client_id",
+                "type_text": "int",
+                "position": 3
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id",
+                "client_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "financial_performance_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "revenue_amount",
+                "type_text": "decimal(14,4)",
+                "position": 5
+              },
+              {
+                "name": "product_cost_amount",
+                "type_text": "decimal(14,4)",
+                "position": 6
+              },
+              {
+                "name": "delivery_cost_amount",
+                "type_text": "decimal(14,4)",
+                "position": 7
+              },
+              {
+                "name": "gross_profit_amount",
+                "type_text": "decimal(14,4)",
+                "position": 8
+              },
+              {
+                "name": "budget_revenue_amount",
+                "type_text": "decimal(14,4)",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "financial_product_margin_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "product_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "product_name",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "category_name",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "revenue_amount",
+                "type_text": "decimal(14,4)",
+                "position": 8
+              },
+              {
+                "name": "product_cost_amount",
+                "type_text": "decimal(14,4)",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id",
+                "product_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          },
+          "delivery_courier_performance_monthly_store": {
+            "columns": [
+              {
+                "name": "month",
+                "type_text": "date",
+                "position": 1
+              },
+              {
+                "name": "store_id",
+                "type_text": "int",
+                "position": 2
+              },
+              {
+                "name": "store_name",
+                "type_text": "string",
+                "position": 3
+              },
+              {
+                "name": "city",
+                "type_text": "string",
+                "position": 4
+              },
+              {
+                "name": "courier_id",
+                "type_text": "int",
+                "position": 5
+              },
+              {
+                "name": "fullname",
+                "type_text": "string",
+                "position": 6
+              },
+              {
+                "name": "courier_type",
+                "type_text": "string",
+                "position": 7
+              },
+              {
+                "name": "delivered_order_count",
+                "type_text": "bigint",
+                "position": 8
+              },
+              {
+                "name": "delivery_cost_amount",
+                "type_text": "decimal(14,4)",
+                "position": 9
+              }
+            ],
+            "profile": {
+              "physical_layout": {
+                "profile": "gold_aggregate",
+                "partition_spec": [],
+                "sort_order": []
+              }
+            },
+            "publication": {
+              "merge_keys": [
+                "month",
+                "store_id",
+                "courier_id"
+              ],
+              "source_completeness": {
+                "daily_refresh": "affected_month_snapshot",
+                "full_history": "full_snapshot"
+              }
+            }
+          }
         }
       },
       "physical_profiles": {
@@ -7886,6 +10196,19 @@
             "rewrite_manifests": "on_threshold",
             "manifest_count_threshold": 100
           }
+        },
+        "ampere_current": {
+          "format_version": 2,
+          "write": {
+            "mode": "merge",
+            "distribution": "none"
+          },
+          "maintenance": {
+            "data_compaction": "conditional_binpack",
+            "min_input_files": 5,
+            "rewrite_manifests": "on_threshold",
+            "manifest_count_threshold": 100
+          }
         }
       },
       "table_inventory": {
@@ -7893,8 +10216,11 @@
         "bronze": 17,
         "silver": 18,
         "gold": 8,
-        "total": 75,
-        "ampere_raw": 16
+        "total": 117,
+        "ampere_raw": 16,
+        "ampere_bronze": 16,
+        "ampere_silver": 18,
+        "ampere_gold": 8
       }
     }
   }

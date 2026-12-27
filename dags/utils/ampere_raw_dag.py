@@ -1,9 +1,13 @@
 """Source to Raw orchestration and shared bootstrap scheduling."""
 
-from datetime import datetime
+import json
+from datetime import date, datetime, timedelta
+from uuid import UUID
 
-from airflow.sdk import DAG
+from airflow.providers.standard.operators.python import ShortCircuitOperator
+from airflow.sdk import DAG, get_current_context, task
 from utils.ampere_dag_config import spark_template_paths
+from utils.ampere_publication_dag import handoff, publication_id
 from utils.ampere_v2_images import image_override_param
 from utils.safe_spark_kubernetes import SafeSparkKubernetesOperator
 
@@ -46,9 +50,33 @@ def raw_task() -> SafeSparkKubernetesOperator:
         get_logs=True,
         log_events_on_failure=True,
         deferrable=False,
-        retries=0,
+        retries=2,
+        retry_delay=timedelta(minutes=2),
         do_xcom_push=False,
     )
+
+
+def _daily_intent() -> bool:
+    """Enable the daily edge only for an explicitly identified daily load."""
+    return (get_current_context()["dag_run"].conf or {}).get("intent") == "daily_generation"
+
+
+@task
+def validate_cdc_sample() -> dict[str, str]:
+    """Validate generator metadata before scheduling a sampled Raw load."""
+    if not _daily_intent():
+        return {"order_id": "", "order_date": ""}
+    conf = get_current_context()["dag_run"].conf
+    payload = conf.get("cdc_sample")
+    sample = json.loads(payload) if isinstance(payload, str) else payload
+    if not isinstance(sample, dict) or not {"batch_id", "order_id", "order_date"} <= sample.keys():
+        raise ValueError("A daily Raw run requires a committed generation sample")
+    UUID(sample["batch_id"])
+    day = date.fromisoformat(sample["order_date"])
+    order_id = sample["order_id"]
+    if order_id is not None and (type(order_id) is not int or order_id < 1):
+        raise ValueError("Expected a positive sample order ID or an explicitly empty day")
+    return {"order_id": str(order_id) if order_id is not None else "", "order_date": day.isoformat()}
 
 
 def build_raw_dag(tags: list[str], schedule: str | None) -> DAG:
@@ -59,10 +87,11 @@ def build_raw_dag(tags: list[str], schedule: str | None) -> DAG:
         schedule=schedule,
         catchup=False,
         max_active_runs=1,
-        user_defined_macros={"raw": RAW_SETTINGS},
+        user_defined_macros={"raw": RAW_SETTINGS, "publication_id": publication_id},
         params={"image_override": image_override_param("ampere-raw")},
         template_searchpath=spark_template_paths(__file__),
         tags=tags,
     ) as dag:
-        raw_task()
+        ready = ShortCircuitOperator(task_id="check__daily_intent", python_callable=_daily_intent)
+        validate_cdc_sample() >> raw_task() >> ready >> handoff("bronze", "ampere__bronze__raw_to_iceberg__daily")
     return dag

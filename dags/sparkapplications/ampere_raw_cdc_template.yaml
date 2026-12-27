@@ -19,6 +19,9 @@ spec:
     - "{{ raw.checkpoint }}"
     - --config
     - /etc/ampere-raw/config/stream.yaml
+    {% if (dag_run.conf or {}).get('intent') == 'daily_generation' %}
+    - --require-cdc-ready
+    {% endif %}
   restartPolicy:
     type: Never
   sparkConf:
@@ -117,6 +120,14 @@ spec:
       - name: PGPASSWORD
         valueFrom:
           secretKeyRef: {name: pgpass, key: pgpass}
+      {% if (dag_run.conf or {}).get('intent') == 'daily_generation' %}
+      - name: AMPERE_RAW_PUBLICATION_ID
+        value: "{{ publication_id(dag_run.dag_id, dag_run.run_id) }}"
+      - name: AMPERE_RAW_SAMPLE_ORDER_ID
+        value: "{{ ti.xcom_pull(task_ids='validate_cdc_sample')['order_id'] }}"
+      - name: AMPERE_RAW_SAMPLE_ORDER_DATE
+        value: "{{ ti.xcom_pull(task_ids='validate_cdc_sample')['order_date'] }}"
+      {% endif %}
       - name: AMPERE_RAW_KAFKA_BROKER
         value: "{{ raw.kafka_broker }}"
       - name: AMPERE_RAW_KAFKA_CA_FILE

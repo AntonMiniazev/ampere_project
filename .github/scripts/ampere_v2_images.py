@@ -25,6 +25,14 @@ CONTRACT_INPUTS = (
 IMAGES = {
     "ampere-bootstrap": ("docker/ampere_bootstrap", WORKSPACE_INPUTS + CONTRACT_INPUTS),
     "ampere-generator": ("docker/ampere_generator", WORKSPACE_INPUTS),
+    "ampere-bronze": (
+        "docker/ampere_bronze",
+        CONTRACT_INPUTS + ("tools/contracts/spark_conformance.py", "tools/contracts/publications.py"),
+    ),
+    "ampere-dbt": (
+        "docker/ampere_dbt",
+        CONTRACT_INPUTS + ("tools/contracts/duckdb_conformance.py", "tools/contracts/publications.py"),
+    ),
     "ampere-raw": (
         "docker/ampere_raw",
         CONTRACT_INPUTS + (

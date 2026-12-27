@@ -1,0 +1,113 @@
+{% import "ampere_shared_jars.jinja" as ivy %}
+{% set stage = 'maintenance' if task.task_id == 'compact__ampere_downstream' else task.task_id.rsplit('_', 1)[-1] %}
+{% set mode = 'full' if dag.dag_id.endswith('__full_rebuild') else 'daily' %}
+{% set candidate = params.bronze_image_override if stage == 'maintenance' else params.image_override %}
+{% set catalogs = [('iceberg_ampere_raw', storage.warehouse), ('iceberg_ampere_bronze', downstream_warehouses.bronze)] %}
+{% if stage == 'maintenance' %}
+{% set catalogs = catalogs + [('iceberg_ampere_silver', downstream_warehouses.silver), ('iceberg_ampere_gold', downstream_warehouses.gold)] %}
+{% endif %}
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: "ampere-bronze-{{ stage }}"
+  namespace: "{{ storage.namespace }}"
+spec:
+  type: Python
+  mode: cluster
+  sparkVersion: "4.1.4"
+  image: "{{ candidate or ('ghcr.io/antonminiazev/ampere-bronze:' ~ var.value.ampere_pipeline_image_tag) }}"
+  imagePullSecrets: [ghcr-pull]
+  mainApplicationFile: local:///opt/spark/app/ampere_bronze/main.py
+  arguments:
+    - --stage
+    - "{{ stage }}"
+    - --mode
+    - "{{ mode }}"
+    - "--publication-id={{ publication_id(dag_run.dag_id, dag_run.run_id) }}"
+    - "--input-publication-id={{ input_publication_id(dag_run.conf or {}) }}"
+    - --work-prefix
+    - "s3a://{{ downstream_warehouses.bronze }}/publications"
+  restartPolicy:
+    type: Never
+  sparkConf:
+    spark.driver.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
+    spark.executor.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.dynamicAllocation.enabled: "false"
+    spark.log.level: "WARN"
+    spark.ui.showConsoleProgress: "false"
+    spark.sql.shuffle.partitions: "{{ 256 if mode == 'full' else 64 }}"
+    spark.sql.adaptive.enabled: "true"
+    spark.sql.adaptive.coalescePartitions.enabled: "true"
+    spark.sql.session.timeZone: UTC
+    spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
+    {% for name, warehouse in catalogs %}
+    spark.sql.catalog.{{ name }}: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.{{ name }}.type: rest
+    spark.sql.catalog.{{ name }}.uri: "{{ storage.lakekeeper_uri }}"
+    spark.sql.catalog.{{ name }}.warehouse: "{{ warehouse }}"
+    spark.sql.catalog.{{ name }}.rest.auth.type: oauth2
+    spark.sql.catalog.{{ name }}.oauth2-server-uri: "{{ storage.lakekeeper_oauth_uri }}"
+    spark.sql.catalog.{{ name }}.scope: "{{ storage.lakekeeper_scope }}"
+    spark.sql.catalog.{{ name }}.token-exchange-enabled: "false"
+    spark.sql.catalog.{{ name }}.header.X-Iceberg-Access-Delegation: client-managed
+    spark.sql.catalog.{{ name }}.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
+    {% endfor %}
+    spark.hadoop.fs.s3.impl: org.apache.hadoop.fs.s3a.S3AFileSystem
+    spark.hadoop.fs.s3a.endpoint: "{{ storage.minio_endpoint }}"
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "{{ storage.minio_ssl_enabled }}"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+  volumes:
+    - name: ivy-cache
+      persistentVolumeClaim:
+        claimName: ivy-cache
+        readOnly: true
+  driver:
+    serviceAccount: "{{ storage.service_account }}"
+    cores: 1
+    coreRequest: "400m"
+    memory: "{{ '2000m' if stage == 'dimensions' else '2560m' }}"
+    memoryOverhead: "512m"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node3
+    volumeMounts:
+      - &ivyMount
+        name: ivy-cache
+        mountPath: "{{ ivy.directory }}"
+        subPath: shared-jars
+        readOnly: true
+    env:
+      - &accessKey
+        name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.minio_secret }}", key: MINIO_ACCESS_KEY}
+      - &secretKey
+        name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.minio_secret }}", key: MINIO_SECRET_KEY}
+      - name: LAKEKEEPER_CLIENT_ID
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.lakekeeper_secret }}", key: client-id}
+      - name: LAKEKEEPER_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef: {name: "{{ storage.lakekeeper_secret }}", key: client-secret}
+      - {name: PGHOST, value: "{{ storage.pg_host }}"}
+      - {name: PGPORT, value: "{{ storage.pg_port }}"}
+      - {name: PGDATABASE, value: "{{ storage.pg_database }}"}
+      - name: PGUSER
+        valueFrom:
+          secretKeyRef: {name: pguser, key: pguser}
+      - name: PGPASSWORD
+        valueFrom:
+          secretKeyRef: {name: pgpass, key: pgpass}
+  executor:
+    instances: 2
+    cores: 2
+    coreRequest: "1500m"
+    memory: "{{ '3584m' if stage == 'dimensions' else '3072m' }}"
+    memoryOverhead: "{{ '512m' if stage == 'dimensions' else '768m' }}"
+    nodeSelector:
+      kubernetes.io/hostname: ampere-k8s-node4
+    volumeMounts: [*ivyMount]
+    env: [*accessKey, *secretKey]
