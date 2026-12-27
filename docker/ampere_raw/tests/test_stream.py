@@ -105,11 +105,12 @@ class RawStreamTests(unittest.TestCase):
             self.assertEqual(spec["image"], override or "ghcr.io/antonminiazev/ampere-raw:v1.2.14")
             driver, executor = spec["driver"], spec["executor"]
             self.assertEqual(driver["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node3")
-            self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "512m"))
+            self.assertEqual((driver["memory"], driver["memoryOverhead"]), ("2048m", "1024m"))
             self.assertEqual(executor["nodeSelector"]["kubernetes.io/hostname"], "ampere-k8s-node4")
             self.assertEqual((executor["memory"], executor["memoryOverhead"]), ("3840m", "1024m"))
             self.assertEqual((executor["cores"], executor["coreRequest"]), (2, "1500m"))
             self.assertEqual(executor["instances"], 2)
             self.assertEqual(spec["sparkConf"]["spark.dynamicAllocation.enabled"], "false")
             self.assertEqual(spec["sparkConf"]["spark.log.level"], "WARN")
+            self.assertEqual(spec["sparkConf"]["spark.sql.codegen.wholeStage"], "false")
             self.assertEqual(load_config().kafka.max_offsets_per_trigger, 80000)
