@@ -1,100 +1,89 @@
 project: ampere
-
 layers:
   source:
-    title: Python generator + PostgreSQL
+    title: Source PostgreSQL
     status: implemented
-    responsibility: Generate a distinct operational batch per daily Airflow run, support multiple batches on the latest business date, reuse request identities on retries, and capture exact mutation images in MinIO.
-    diagram_note: Airflow run identities distinguish additional same-day generation from retries; PostgreSQL owns current state and controls, while MinIO holds immutable event files and manifests.
-    engine: [Python, PostgreSQL]
-    storage: [PostgreSQL]
-
+    engine:
+    - Python
+    - PostgreSQL
+    responsibility: Generate batches and commit business rows. Debezium streams committed
+      changes to Kafka.
   raw:
-    title: Raw Iceberg change history
+    title: Ampere Raw
     status: implemented
-    responsibility: Validate committed PostgreSQL batch controls and MinIO Parquet manifests, then merge typed event rows into Raw Iceberg with durable per-table acknowledgments.
-    diagram_note: Typed event files and commit markers, ordered by dataset batch and change sequence.
-    engine: [Spark]
-    storage: [MinIO, Iceberg]
-    catalog: Lakekeeper
-    catalog_schema: raw warehouse / raw namespace
-    controls: [PostgreSQL dataset and batch registry, PostgreSQL Raw transfer registry, MinIO manifests and commit markers]
-
+    engine:
+    - Spark
+    - Kafka
+    - Iceberg
+    storage:
+    - MinIO
+    catalog: ampere-raw
+    catalog_schema: ampere_raw
+    responsibility: Merge CDC events from nine topics and append changes from seven
+      JDBC observations.
   bronze:
-    title: Bronze
+    title: Ampere Bronze
     status: implemented
-    responsibility: Maintain current state from accepted Raw changes; daily apply resumes one frozen transfer across two sequential Spark groups, using versioned merges, while full rebuild publishes each reconstructed table in one atomic overwrite commit.
-    diagram_note: Resume the accepted transfer across both application groups, reduce changes in source order, apply stable-key inserts and updates, and delete source rows without stale replay.
-    engine: [Spark, Iceberg]
-    storage: [MinIO, Iceberg]
-    catalog: Lakekeeper
-    catalog_schema: bronze warehouse / bronze and ops namespaces
-
+    engine:
+    - Spark
+    - Iceberg
+    storage:
+    - MinIO
+    catalog: ampere-bronze
+    catalog_schema: ampere_bronze
+    responsibility: Reconstruct current rows by physical key from pinned Raw snapshots.
   silver:
-    title: Silver
+    title: Ampere Silver
     status: implemented
-    responsibility: Scope Raw deltas by dataset and checkpoint, select affected rows by each fact dependency, publish line changes with literal old/new day bounds from order metadata, and preserve retry-safe Gold month invalidations.
-    diagram_note: Preserve history and skip unchanged rows; visit old and new dates for moved orders.
-    engine: [DuckDB, dbt, Iceberg]
-    storage: [MinIO, Iceberg]
-    catalog: Lakekeeper
-    catalog_schema: silver warehouse / silver namespace
-
+    engine:
+    - dbt
+    - DuckDB
+    - Iceberg
+    storage:
+    - MinIO
+    catalog: ampere-silver
+    catalog_schema: ampere_silver
+    responsibility: Publish facts and dimensions, affected order slices and client
+      lifecycle history.
   gold:
-    title: Gold
+    title: Ampere Gold
     status: implemented
-    responsibility: Recompute complete affected months for eight Curie aggregates, resolve delivery cost once per order using identical tariffs across its store's zones for the courier type, and retain missing inputs as NULL.
-    diagram_note: Consume completed publications for the active dataset; preserve untouched months and retain separate full-history validation.
-    engine: [DuckDB, dbt, Iceberg]
-    storage: [MinIO, Iceberg]
-    catalog: Lakekeeper
-    catalog_schema: gold warehouse / gold namespace
-
+    engine:
+    - dbt
+    - DuckDB
+    - Iceberg
+    storage:
+    - MinIO
+    catalog: ampere-gold
+    catalog_schema: ampere_gold
+    responsibility: Recompute complete months and publish eight analytical tables.
   serving:
-    title: Serving / BI
-    status: implemented
-    responsibility: Refresh Curie caches from Gold marts for application and dashboard reads.
-    diagram_note: Curie refreshes its Iceberg cache after a successful Gold publish.
-    engine: [Curie]
-    storage: [Cache]
-
+    title: Curie
+    status: gated
+    engine:
+    - Flight SQL
+    responsibility: Refresh cache from the Gold publication when enabled.
 flows:
-  - from: source
-    to: raw
-    engine: Spark
-    artifact: Accepted Raw Iceberg change history
-    description: Validate completed source batches and immutable typed Parquet manifests, then idempotently merge staged rows into Raw Iceberg.
-
-  - from: raw
-    to: bronze
-    engine: Spark + Iceberg
-    artifact: Bronze Iceberg tables
-    description: Apply the next complete Raw transfer, or reduce retained history once for a controlled full rebuild.
-
-  - from: bronze
-    to: silver
-    engine: DuckDB + dbt
-    artifact: Silver Iceberg tables
-    description: Select dataset-scoped affected order IDs within a frozen batch range, retain old/new order and budget months across partial commits, and advance the checkpoint after publication.
-
-  - from: silver
-    to: gold
-    engine: DuckDB + dbt
-    artifact: Eight domain-specific Gold aggregates
-    description: Rebuild complete months listed by successful Silver publications, synchronize only those month keys, and preserve untouched history.
-
-  - from: gold
-    to: serving
-    engine: Curie cache refresh
-    artifact: Serving cache
-    description: Refresh Curie after a successful Gold publish.
-
-# DAG factories declare their schedules and handoffs outside the individual DAG files.
+- from: source
+  to: raw
+  engine: Debezium and Kafka, plus Spark JDBC
+- from: raw
+  to: bronze
+  engine: Spark
+- from: bronze
+  to: silver
+  engine: dbt and DuckDB
+- from: silver
+  to: gold
+  engine: dbt and DuckDB
+- from: gold
+  to: serving
+  engine: Flight SQL and Curie cache refresh
 ampere_pipeline:
   manual_rebuilds:
-    - ampere__bronze__raw_to_iceberg__full_rebuild
-    - ampere__silver__dbt_duckdb__full_rebuild
-    - ampere__gold__dbt_duckdb__full_rebuild
+  - ampere__bronze__raw_to_iceberg__full_rebuild
+  - ampere__silver__dbt_duckdb__full_rebuild
+  - ampere__gold__dbt_duckdb__full_rebuild
   daily_handoffs:
     ampere__raw__source_to_iceberg:
       target: ampere__bronze__raw_to_iceberg__daily

@@ -30,7 +30,7 @@ def initialize(layer: str) -> None:
 
 
 def main() -> None:
-    """Require an explicit selection and never fall back to legacy initialization."""
+    """Require an explicit selection of downstream layers."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--layers", required=True, nargs="+", choices=tuple(WAREHOUSES))
     args = parser.parse_args()

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import time
-from datetime import datetime, timedelta, timezone
 from threading import Event, Thread
 
 from pyspark.sql import SparkSession
@@ -16,16 +16,10 @@ from tools.contracts.spark_conformance import quote_identifier, validate_spark_t
 
 LOGGER = logging.getLogger("iceberg-housekeeping")
 SAFE_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-CATALOGS = {
-    "raw": "iceberg_raw",
-    "bronze": "iceberg_bronze",
-    "silver": "iceberg_silver",
-    "gold": "iceberg_gold",
-}
+RAW_LAYER = "ampere_raw"
+RAW_CATALOG = "iceberg_ampere_raw"
 CONTRACT = load_contract()
 
-
-RAW_CATALOG = {"ampere_raw": "iceberg_ampere_raw"}
 
 def _identifier(value: str) -> str:
     if not SAFE_IDENTIFIER.fullmatch(value):
@@ -35,50 +29,6 @@ def _identifier(value: str) -> str:
 
 def _literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
-
-
-def _cutoff_sql(cutoff: datetime) -> str:
-    if cutoff.tzinfo is None or cutoff.utcoffset() != timedelta(0):
-        raise ValueError("Housekeeping cutoff must be in UTC")
-    return f"TIMESTAMP {_literal(cutoff.strftime('%Y-%m-%d %H:%M:%S'))}"
-
-
-def _contract_table(catalog: str, schema: str, name: str) -> ResolvedTable:
-    layer = {value: key for key, value in (CATALOGS | RAW_CATALOG).items()}.get(catalog)
-    if layer is None:
-        raise ValueError(f"Unknown contract catalog {catalog!r}")
-    table = CONTRACT.table(layer, name)
-    if table.namespace != schema:
-        raise ValueError(f"Contract namespace mismatch for {catalog}.{schema}.{name}")
-    return table
-
-
-def _procedure_sql(
-    catalog: str,
-    schema: str,
-    table: str,
-    as_of: datetime,
-    *,
-    dry_run: bool,
-    spec: ResolvedTable | None = None,
-) -> tuple[str | None, str]:
-    spec = spec or _contract_table(catalog, schema, table)
-    target = _literal(f"{schema}.{table}")
-    snapshots_days = int(spec.maintenance.get("snapshot_retention_days", 14))
-    orphan_days = int(spec.maintenance.get("orphan_retention_days", 14))
-    expire_sql = None
-    if not dry_run:
-        expire_sql = (
-            f"CALL {_identifier(catalog)}.system.expire_snapshots("
-            f"table => {target}, older_than => {_cutoff_sql(as_of - timedelta(days=snapshots_days))}, "
-            "retain_last => 1, stream_results => true)"
-        )
-    orphan_sql = (
-        f"CALL {_identifier(catalog)}.system.remove_orphan_files("
-        f"table => {target}, older_than => {_cutoff_sql(as_of - timedelta(days=orphan_days))}, "
-        f"dry_run => {'true' if dry_run else 'false'}, stream_results => true)"
-    )
-    return expire_sql, orphan_sql
 
 
 def _data_file_stats(
@@ -157,10 +107,9 @@ def _compact_table(
     table: str,
     *,
     dry_run: bool,
-    spec: ResolvedTable | None = None,
+    spec: ResolvedTable,
 ) -> bool:
     name = f"{catalog}.{schema}.{table}"
-    spec = spec or _contract_table(catalog, schema, table)
     policy = spec.maintenance.get("data_compaction", "none")
     delete_policy = spec.maintenance.get("delete_files", "none")
     if policy == "none" and delete_policy == "none":
@@ -239,9 +188,8 @@ def _tables(spark: SparkSession, catalog: str, schema: str) -> list[str]:
     }
     for name in actual:
         _identifier(name)
-    layer = {value: key for key, value in (CATALOGS | RAW_CATALOG).items()}[catalog]
     expected = {
-        table.name for table in CONTRACT.layer_tables(layer)
+        table.name for table in CONTRACT.layer_tables(RAW_LAYER)
         if table.namespace == schema
     }
     missing = expected - actual
@@ -281,61 +229,28 @@ def _maybe_rewrite_manifests(
     LOGGER.info("Rewrote manifests for %s: %s", name, result[0].asDict() if result else {})
 
 
-def run_housekeeping(spark: SparkSession, *, as_of: datetime, dry_run: bool = False, v2_raw: bool = False) -> int:
-    """Check contract conformance, compact by policy, and clean table history."""
-    if as_of.tzinfo is None or as_of.utcoffset() != timedelta(0):
-        raise ValueError("Housekeeping reference time must be in UTC")
+def run_housekeeping(spark: SparkSession, *, dry_run: bool = False) -> None:
+    """Compact contract-managed Raw tables and retain snapshots for downstream retries."""
     spark.conf.set("spark.sql.session.timeZone", "UTC")
-    completed = 0
-    compacted = 0
-    namespaces = sorted({
-        (catalog, table.namespace)
-        for layer, catalog in (RAW_CATALOG if v2_raw else CATALOGS).items()
-        for table in CONTRACT.layer_tables(layer)
-    })
-    for catalog, schema in namespaces:
-        tables = _tables(spark, catalog, schema)
-        LOGGER.info("Discovered %s contract tables in %s.%s", len(tables), catalog, schema)
-        for table_name in tables:
-            name = f"{catalog}.{schema}.{table_name}"
-            spec = _contract_table(catalog, schema, table_name)
-            try:
-                validate_spark_table(spark, catalog, spec)
-                LOGGER.info("Table conformance passed for %s", name)
-                compacted += _compact_table(spark, catalog, schema, table_name, dry_run=dry_run, spec=spec)
-                _maybe_rewrite_manifests(spark, catalog, schema, table_name, spec, dry_run=dry_run)
-                if spec.layer == "ampere_raw":
-                    # Keep snapshot lineage for streaming retries and downstream readers.
-                    completed += 1
-                    continue
-                expire_sql, orphan_sql = _procedure_sql(catalog, schema, table_name, as_of, dry_run=dry_run, spec=spec)
-                # Raw is immutable logical history. Until the transfer registry can
-                # pin snapshots referenced by unacknowledged work/readers, preserve
-                # its snapshots and only clean files Iceberg proves are orphaned.
-                if expire_sql and spec.layer != "raw":
-                    result = spark.sql(expire_sql).collect()
-                    LOGGER.info("Expired snapshots for %s: %s", name, result[0].asDict() if result else {})
-                orphan_count = sum(1 for _ in spark.sql(orphan_sql).toLocalIterator())
-                LOGGER.info("%s orphan cleanup for %s: returned_paths=%s", "Previewed" if dry_run else "Completed", name, orphan_count)
-            except Exception:
-                LOGGER.exception("Iceberg housekeeping failed for %s", name)
-                raise
-            completed += 1
-    LOGGER.info("Iceberg housekeeping completed: tables=%s compacted_tables=%s dry_run=%s", completed, compacted, dry_run)
-    return completed
+    for name in _tables(spark, RAW_CATALOG, RAW_LAYER):
+        spec = CONTRACT.table(RAW_LAYER, name)
+        validate_spark_table(spark, RAW_CATALOG, spec)
+        _compact_table(spark, RAW_CATALOG, RAW_LAYER, name, dry_run=dry_run, spec=spec)
+        _maybe_rewrite_manifests(spark, RAW_CATALOG, RAW_LAYER, name, spec, dry_run=dry_run)
 
 
 def main() -> None:
+    """Run Raw compaction from the existing SparkApplication entrypoint."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spark-remote", required=True)
+    parser.add_argument("action", choices=("housekeeping-v2-raw",))
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(name)s | %(message)s")
-    as_of = datetime.now(timezone.utc)
-    LOGGER.info("Starting Iceberg housekeeping: contract_version=%s as_of=%s dry_run=%s", CONTRACT.version, as_of.isoformat(), args.dry_run)
-    spark = SparkSession.builder.remote(args.spark_remote).appName("ampere-iceberg-housekeeping").getOrCreate()
+    logging.basicConfig(level=logging.INFO)
+    spark = SparkSession.builder.getOrCreate()
     try:
-        run_housekeeping(spark, as_of=as_of, dry_run=args.dry_run)
+        credential = os.environ["LAKEKEEPER_CLIENT_ID"] + ":" + os.environ["LAKEKEEPER_CLIENT_SECRET"]
+        spark.conf.set(f"spark.sql.catalog.{RAW_CATALOG}.credential", credential)
+        run_housekeeping(spark, dry_run=args.dry_run)
     finally:
         spark.stop()
 

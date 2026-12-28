@@ -35,11 +35,7 @@ IMAGES = {
     ),
     "ampere-raw": (
         "docker/ampere_raw",
-        CONTRACT_INPUTS + (
-            "tools/contracts/spark_conformance.py",
-            "docker/spark/connect_client/app/iceberg_housekeeping_connect.py",
-            "docker/spark/connect_client/app/iceberg_maintenance.py",
-        ),
+        CONTRACT_INPUTS + ("tools/contracts/spark_conformance.py",),
     ),
 }
 # Published by the old workflow, before input fingerprints were introduced.

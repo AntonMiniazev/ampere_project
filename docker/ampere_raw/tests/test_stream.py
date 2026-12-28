@@ -154,15 +154,18 @@ class RawStreamTests(unittest.TestCase):
 
     def test_housekeeping_uses_shared_tag_and_storage_jars(self):
         template = TEMPLATES.get_template("iceberg_maintenance.yaml")
-        for params in ({}, {"maintenance_action": "housekeeping-v2-raw"}):
-            rendered = template.render(
-                storage={}, maintenance_action="housekeeping", params=params,
-                var={"value": {"ampere_pipeline_image_tag": "v1.2.19", "iceberg_housekeeping_dry_run": "true"}},
-            )
-            spec = yaml.safe_load(rendered)["spec"]
-            self.assertEqual(spec["image"], "ghcr.io/antonminiazev/ampere-raw:v1.2.19")
-            self.assertEqual(spec["arguments"], [params.get("maintenance_action", "housekeeping"), "--dry-run"])
-            self.assert_shared_jars(spec, 3)
+        rendered = template.render(
+            storage={"warehouse": "ampere-raw"},
+            var={"value": {"ampere_pipeline_image_tag": "v1.4.2", "iceberg_housekeeping_dry_run": "true"}},
+        )
+        spec = yaml.safe_load(rendered)["spec"]
+        self.assertEqual(spec["image"], "ghcr.io/antonminiazev/ampere-raw:v1.4.2")
+        self.assertEqual(spec["arguments"], ["housekeeping-v2-raw", "--dry-run"])
+        self.assertEqual(
+            [key for key in spec["sparkConf"] if key.endswith(".warehouse")],
+            ["spark.sql.catalog.iceberg_ampere_raw.warehouse"],
+        )
+        self.assert_shared_jars(spec, 3)
 
     @patch("ampere_raw.main._active_metadata")
     def test_daily_boundary_is_immutable_and_includes_empty_tables(self, metadata):

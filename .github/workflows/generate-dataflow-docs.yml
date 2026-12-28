@@ -7,17 +7,15 @@ on:
       - "docs/dataflow/**"
       - "docs/README.md"
       - "tools/docs/**"
-      - "dags/config/**"
+      - "tools/contracts/ampere_tables.json"
       - "dags/my_dags/**"
-      - "dbt_iceberg/**"
   pull_request:
     paths:
       - "docs/dataflow/**"
       - "docs/README.md"
       - "tools/docs/**"
-      - "dags/config/**"
+      - "tools/contracts/ampere_tables.json"
       - "dags/my_dags/**"
-      - "dbt_iceberg/**"
 
 permissions:
   contents: read

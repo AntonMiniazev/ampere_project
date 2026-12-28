@@ -1,9 +1,8 @@
 {% import "ampere_shared_jars.jinja" as ivy %}
-{% set maintenance_action = params.get("maintenance_action", maintenance_action) %}
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
-  name: ampere-iceberg-{{ maintenance_action }}
+  name: ampere-iceberg-housekeeping-v2-raw
   namespace: ampere
 spec:
   type: Python
@@ -13,7 +12,7 @@ spec:
   imagePullSecrets: [ghcr-pull]
   mainApplicationFile: local:///opt/spark/app/iceberg_maintenance.py
   arguments:
-    - "{{ maintenance_action }}"
+    - "housekeeping-v2-raw"
 {% if var.value.get("iceberg_housekeeping_dry_run", "false") | trim | lower in ["1", "true", "yes"] %}
     - "--dry-run"
 {% endif %}
@@ -26,18 +25,16 @@ spec:
     spark.dynamicAllocation.enabled: "false"
     spark.sql.shuffle.partitions: "4"
     spark.redaction.regex: "(?i)secret|password|token|credential|access[.]?key"
-{% for layer in (["ampere_raw"] if maintenance_action == "housekeeping-v2-raw" else ["raw", "bronze", "silver", "gold"]) %}
-    spark.sql.catalog.iceberg_{{ layer }}: org.apache.iceberg.spark.SparkCatalog
-    spark.sql.catalog.iceberg_{{ layer }}.type: rest
-    spark.sql.catalog.iceberg_{{ layer }}.uri: "{{ storage.lakekeeper_uri }}"
-    spark.sql.catalog.iceberg_{{ layer }}.warehouse: "{{ storage.warehouse if layer == 'ampere_raw' else var.value.get('iceberg_' ~ layer ~ '_warehouse', layer) }}"
-    spark.sql.catalog.iceberg_{{ layer }}.rest.auth.type: oauth2
-    spark.sql.catalog.iceberg_{{ layer }}.oauth2-server-uri: "{{ storage.lakekeeper_oauth_uri }}"
-    spark.sql.catalog.iceberg_{{ layer }}.scope: "{{ storage.lakekeeper_scope }}"
-    spark.sql.catalog.iceberg_{{ layer }}.token-exchange-enabled: "false"
-    spark.sql.catalog.iceberg_{{ layer }}.header.X-Iceberg-Access-Delegation: client-managed
-    spark.sql.catalog.iceberg_{{ layer }}.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
-{% endfor %}
+    spark.sql.catalog.iceberg_ampere_raw: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.iceberg_ampere_raw.type: rest
+    spark.sql.catalog.iceberg_ampere_raw.uri: "{{ storage.lakekeeper_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.warehouse: "{{ storage.warehouse }}"
+    spark.sql.catalog.iceberg_ampere_raw.rest.auth.type: oauth2
+    spark.sql.catalog.iceberg_ampere_raw.oauth2-server-uri: "{{ storage.lakekeeper_oauth_uri }}"
+    spark.sql.catalog.iceberg_ampere_raw.scope: "{{ storage.lakekeeper_scope }}"
+    spark.sql.catalog.iceberg_ampere_raw.token-exchange-enabled: "false"
+    spark.sql.catalog.iceberg_ampere_raw.header.X-Iceberg-Access-Delegation: client-managed
+    spark.sql.catalog.iceberg_ampere_raw.io-impl: org.apache.iceberg.hadoop.HadoopFileIO
     spark.sql.session.timeZone: "UTC"
     spark.hadoop.fs.s3.impl: org.apache.hadoop.fs.s3a.S3AFileSystem
     spark.hadoop.fs.s3a.endpoint: "{{ storage.minio_endpoint }}"
