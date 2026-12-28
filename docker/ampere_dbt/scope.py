@@ -49,7 +49,8 @@ def prepare_changed_rows(con, publications: list[dict]) -> set[str]:
         raise ValueError("Unexpected table in Bronze publication change files")
     for table in sorted(expected):
         target = relation("ampere_work", "silver_control", table)
-        paths = sorted(set(grouped[table]))
+        # Empty placeholders support joins without marking the table as changed.
+        paths = sorted(set(grouped.get(table, ())))
         if paths:
             list_sql = ", ".join(literal(path) for path in paths)
             con.execute(
