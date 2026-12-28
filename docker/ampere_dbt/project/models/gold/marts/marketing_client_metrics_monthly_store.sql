@@ -59,7 +59,7 @@ monthly_orders as (
     select date_trunc('month', order_date)::date as month, store_id,
            count(distinct client_id)::bigint as active_client_count
     from {{ source('silver', 'fact_orders') }}
-    where latest_order_status_id = 3 and client_id is not null
+    where {{ ampere_is_delivered('latest_order_status') }} and client_id is not null
       and {{ ampere_gold_month_predicate("date_trunc('month', order_date)") }}
     group by 1, 2
 )
