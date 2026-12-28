@@ -2,12 +2,13 @@
 
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import duckdb
 
 from catalog import pinned_sql
 from publish import merge_slice
-from scope import change_path, client_transition_dates, gold_months, write_affected_ids
+from scope import change_path, client_transition_dates, gold_months, prepare_changed_rows, write_affected_ids
 
 
 class ChangeScopeTests(unittest.TestCase):
@@ -79,6 +80,16 @@ class ChangeScopeTests(unittest.TestCase):
         ):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 change_path(path)
+
+
+class ChangedTableTests(unittest.TestCase):
+    def test_only_tables_with_change_files_are_reported(self):
+        for changes in ({}, {"orders": "s3a://ampere-bronze/run/changes/orders"}):
+            with self.subTest(changes=changes):
+                con = Mock()
+                self.assertEqual(prepare_changed_rows(con, [{"changes": changes}]), set(changes))
+                # Unchanged tables still have empty relations for dependency joins.
+                self.assertTrue(any("LIMIT 0" in call.args[0] for call in con.execute.call_args_list))
 
 
 class PublicationSliceTests(unittest.TestCase):
