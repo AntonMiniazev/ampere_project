@@ -23,7 +23,7 @@ ENV LOG4J_CONFIGURATION_FILE=classpath:org/apache/spark/log4j2-defaults.properti
 COPY tools/__init__.py ./tools/
 COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
 COPY tools/contracts/spark_conformance.py ./tools/contracts/
-COPY docker/spark/connect_client/app/iceberg_housekeeping_connect.py docker/spark/connect_client/app/iceberg_maintenance.py ./
+COPY docker/ampere_raw/maintenance.py ./iceberg_maintenance.py
 COPY docker/ampere_raw/*.py ./ampere_raw/
 COPY docker/ampere_raw/configs/__init__.py docker/ampere_raw/configs/default.yaml ./ampere_raw/configs/
 

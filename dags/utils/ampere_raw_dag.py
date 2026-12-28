@@ -2,11 +2,11 @@
 
 import json
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 from airflow.providers.standard.operators.python import ShortCircuitOperator
 from airflow.sdk import DAG, get_current_context, task
-from utils.ampere_dag_config import spark_template_paths
 from utils.ampere_publication_dag import handoff, publication_id
 from utils.ampere_v2_images import image_override_param
 from utils.safe_spark_kubernetes import SafeSparkKubernetesOperator
@@ -89,7 +89,7 @@ def build_raw_dag(tags: list[str], schedule: str | None) -> DAG:
         max_active_runs=1,
         user_defined_macros={"raw": RAW_SETTINGS, "publication_id": publication_id},
         params={"image_override": image_override_param("ampere-raw")},
-        template_searchpath=spark_template_paths(__file__),
+        template_searchpath=str(Path(__file__).resolve().parents[1] / "sparkapplications"),
         tags=tags,
     ) as dag:
         ready = ShortCircuitOperator(task_id="check__daily_intent", python_callable=_daily_intent)

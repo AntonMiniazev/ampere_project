@@ -13,10 +13,6 @@ _internal/
 .local/
 docs/
 logs/
-dbt_iceberg/target/
-dbt_iceberg/logs/
-dbt_iceberg/dbt_packages/
-dbt_iceberg/.dbt_local/
 dbt_profiles/
 secret_enc/
 .env

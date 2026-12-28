@@ -2,9 +2,9 @@
 
 | Layer | Status | Engine | Storage | Catalog | Responsibility |
 |---|---|---|---|---|---|
-| Python generator + PostgreSQL | implemented | Python, PostgreSQL | PostgreSQL | - | Generate a distinct operational batch per daily Airflow run, support multiple batches on the latest business date, reuse request identities on retries, and capture exact mutation images in MinIO. |
-| Raw Iceberg change history | implemented | Spark | MinIO, Iceberg | Lakekeeper / raw warehouse / raw namespace | Validate committed PostgreSQL batch controls and MinIO Parquet manifests, then merge typed event rows into Raw Iceberg with durable per-table acknowledgments. |
-| Bronze | implemented | Spark, Iceberg | MinIO, Iceberg | Lakekeeper / bronze warehouse / bronze and ops namespaces | Maintain current state from accepted Raw changes; daily apply resumes one frozen transfer across two sequential Spark groups, using versioned merges, while full rebuild publishes each reconstructed table in one atomic overwrite commit. |
-| Silver | implemented | DuckDB, dbt, Iceberg | MinIO, Iceberg | Lakekeeper / silver warehouse / silver namespace | Scope Raw deltas by dataset and checkpoint, select affected rows by each fact dependency, publish line changes with literal old/new day bounds from order metadata, and preserve retry-safe Gold month invalidations. |
-| Gold | implemented | DuckDB, dbt, Iceberg | MinIO, Iceberg | Lakekeeper / gold warehouse / gold namespace | Recompute complete affected months for eight Curie aggregates, resolve delivery cost once per order using identical tariffs across its store's zones for the courier type, and retain missing inputs as NULL. |
-| Serving / BI | implemented | Curie | Cache | - | Refresh Curie caches from Gold marts for application and dashboard reads. |
+| Source PostgreSQL | implemented | Python, PostgreSQL | - | - | Generate batches and commit business rows. Debezium streams committed changes to Kafka. |
+| Ampere Raw | implemented | Spark, Kafka, Iceberg | MinIO | ampere-raw / ampere_raw | Merge CDC events from nine topics and append changes from seven JDBC observations. |
+| Ampere Bronze | implemented | Spark, Iceberg | MinIO | ampere-bronze / ampere_bronze | Reconstruct current rows by physical key from pinned Raw snapshots. |
+| Ampere Silver | implemented | dbt, DuckDB, Iceberg | MinIO | ampere-silver / ampere_silver | Publish facts and dimensions, affected order slices and client lifecycle history. |
+| Ampere Gold | implemented | dbt, DuckDB, Iceberg | MinIO | ampere-gold / ampere_gold | Recompute complete months and publish eight analytical tables. |
+| Curie | gated | Flight SQL | - | - | Refresh cache from the Gold publication when enabled. |

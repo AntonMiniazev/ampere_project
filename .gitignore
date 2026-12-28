@@ -59,12 +59,7 @@ test/
 # =========================
 # dbt
 # =========================
-/dbt_iceberg/target/
-/dbt_iceberg/logs/
-/dbt_iceberg/dbt_packages/
-/dbt_iceberg/.dbt_local/
 .dbt/
 .dbt_local/
-/dbt_iceberg/local.duckdb
 /dbt_profiles
 /logs

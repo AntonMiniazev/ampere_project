@@ -1,6 +1,5 @@
 """Exercise bootstrap metadata on local storage and isolate all checkpoint writes."""
 
-from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -95,19 +94,6 @@ def test_retry_purges_only_owned_tables_and_drains_checkpoint_pages(monkeypatch)
         assert call.kwargs == {"Bucket": "ampere-raw", "Prefix": "checkpoints/ampere_raw/", "MaxKeys": 1000}
     storage.put_object.assert_called_once_with(Bucket="ampere-raw", Key=raw_reset.READY, Body=b"")
 
-
-def test_supported_bronze_upgrade_preserves_table_identity(tmp_path):
-    catalog = InMemoryCatalog(
-        "local", warehouse=tmp_path.as_uri(), **{"py-io-impl": "pyiceberg.io.fsspec.FsspecFileIO"}
-    )
-    target = load_contract().table("bronze", "orders")
-    catalog.create_namespace(target.namespace)
-    before = catalog.create_table(**definition(replace(target, columns=target.columns[:-6], sort_order=())))
-    ensure_table(catalog, target, definition(target))
-    after = catalog.load_table(before.name())
-    assert after.metadata.table_uuid == before.metadata.table_uuid
-    assert tuple(field.name for field in after.schema().fields) == target.column_names
-    assert all(not field.required for field in after.schema().fields[-6:])
 
 @pytest.mark.parametrize("layer", ["bronze", "silver", "gold"])
 def test_downstream_initialization_is_scoped(monkeypatch, layer):

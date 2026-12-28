@@ -7,11 +7,10 @@ from pyiceberg.catalog.rest import RestCatalog
 from pyiceberg.exceptions import NoSuchTableError
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
-from pyiceberg.table import Table
 from pyiceberg.table.sorting import UNSORTED_SORT_ORDER, SortDirection, SortField, SortOrder
 from pyiceberg.transforms import IdentityTransform, MonthTransform
 from pyiceberg.types import IcebergType, NestedField
-from tools.contracts.ampere_contract import LEGACY_LAYERS, ResolvedTable, load_contract
+from tools.contracts.ampere_contract import ResolvedTable
 
 # Spark TIMESTAMP stores an instant. TIMESTAMP_NTZ stores a local wall-clock value.
 TYPES = {"bigint": "long", "timestamp": "timestamptz", "timestamp_ntz": "timestamp"}
@@ -73,24 +72,6 @@ def definition(table: ResolvedTable) -> dict:
     }
 
 
-def _evolve(table: Table, target: ResolvedTable, schema: Schema) -> None:
-    """Allow only the existing nullable Bronze lineage and order-zone migrations."""
-    allowed = set()
-    if target.layer == "bronze":
-        allowed.update({"_dataset_id", "_source_row_id", "_source_batch_sequence", "_source_change_id"})
-    if (target.layer, target.name) in {("raw", "orders"), ("bronze", "orders"), ("silver", "fact_orders")}:
-        allowed.update({"order_zone_id", "preferred_zone_id_at_order"})
-    observed = [(f.name, f.field_type) for f in table.schema().fields]
-    expected = [(f.name, f.field_type) for f in schema.fields]
-    missing = expected[len(observed) :]
-    if observed != expected[: len(observed)] or any(name not in allowed for name, _ in missing):
-        raise ValueError(f"Unexpected schema for {table.name()}")
-    if missing:
-        with table.update_schema() as update:
-            for name, kind in missing:
-                update.add_column(name, kind, required=False)
-
-
 def _ordering(schema: Schema, order: SortOrder) -> list:
     """Compare sort columns by name because migrated field IDs can differ."""
     return [(schema.find_field(f.source_id).name, f.transform, f.direction, f.null_order) for f in order.fields]
@@ -105,7 +86,6 @@ def ensure_table(catalog: RestCatalog, target: ResolvedTable, spec: dict, *, fre
             table = catalog.load_table(spec["identifier"])
         except NoSuchTableError:
             table = catalog.create_table(**spec)
-        _evolve(table, target, spec["schema"])
     schema = table.schema()
     expected = spec["schema"]
     if [(f.name, f.field_type) for f in schema.fields] != [(f.name, f.field_type) for f in expected.fields]:
@@ -127,20 +107,3 @@ def ensure_table(catalog: RestCatalog, target: ResolvedTable, spec: dict, *, fre
     if _ordering(schema, table.sort_order()) != order:
         raise ValueError(f"Sort mismatch for {table.name()}")
     logging.getLogger(__name__).info("Validated %s.%s.%s", target.layer, target.namespace, target.name)
-
-
-def main() -> None:
-    """Initialize the four legacy warehouses without touching the parallel Raw layer."""
-    logging.basicConfig(level=logging.INFO)
-    contract = load_contract()
-    for layer in LEGACY_LAYERS:
-        catalog = open_catalog(os.environ[f"ICEBERG_{layer.upper()}_WAREHOUSE"])
-        tables = contract.layer_tables(layer)
-        for namespace in sorted({t.namespace for t in tables}):
-            catalog.create_namespace_if_not_exists(namespace)
-        for table in tables:
-            ensure_table(catalog, table, definition(table))
-
-
-if __name__ == "__main__":
-    main()

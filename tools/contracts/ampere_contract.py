@@ -10,10 +10,8 @@ from pathlib import Path
 from typing import Any
 
 
-CONTRACT_VERSION = 9
-LEGACY_LAYERS = ("raw", "bronze", "silver", "gold")
-RAW_LAYERS = (*LEGACY_LAYERS, "ampere_raw")
-LAYERS = (*RAW_LAYERS, "ampere_bronze", "ampere_silver", "ampere_gold")
+CONTRACT_VERSION = 10
+LAYERS = ("ampere_raw", "ampere_bronze", "ampere_silver", "ampere_gold")
 EVENT_COLUMNS = (("_op", "string"), ("_event_id", "string"), ("_source_order", "string"))
 DEFAULT_CONTRACT_PATH = Path(__file__).with_name("ampere_tables.json")
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -187,126 +185,6 @@ def _validate_publication(layer: str, table_path: str, raw: Any, columns: set[st
     return {"merge_keys": tuple(keys), "source_completeness": dict(completeness)}
 
 
-def _validate_ingestion(table_path: str, raw: Any, columns: dict[str, str]) -> dict[str, Any]:
-    """Validate Raw change-history semantics without discarding contract fields."""
-    ingestion = _object(raw, f"{table_path}.ingestion")
-    if ingestion.get("kind") != "staged_typed_parquet_manifest":
-        _fail(f"{table_path}.ingestion.kind", "must be staged_typed_parquet_manifest")
-
-    def names(key: str, *, required: bool = True) -> tuple[str, ...]:
-        value = ingestion.get(key)
-        if not isinstance(value, list) or (required and not value):
-            _fail(f"{table_path}.ingestion.{key}", "must be a non-empty ordered list")
-        result = tuple(_identifier(item, f"{table_path}.ingestion.{key}") for item in value)
-        if len(set(result)) != len(result):
-            _fail(f"{table_path}.ingestion.{key}", "must not contain duplicates")
-        missing = set(result) - columns.keys()
-        if missing:
-            _fail(f"{table_path}.ingestion.{key}", f"unknown contracted columns {sorted(missing)}")
-        return result
-
-    for key in ("source_schema", "source_table"):
-        _identifier(ingestion.get(key), f"{table_path}.ingestion.{key}")
-    change_keys = names("change_keys")
-    entity_keys = names("entity_keys")
-    source_order = names("source_order")
-    business_columns = names("business_columns", required=False)
-    required_metadata = names("required_metadata")
-    if not business_columns:
-        _fail(f"{table_path}.ingestion.business_columns", "must identify the typed source payload")
-
-    metadata_required = {
-        "_dataset_id", "_batch_id", "_batch_sequence", "_change_id",
-        "_source_row_id", "_op", "_business_date", "_captured_at",
-        "_transfer_id", "_ingest_run_id", "_ingest_ts", "_source_system",
-        "_source_table", "_contract_version",
-    }
-    if not metadata_required.issubset(required_metadata):
-        _fail(
-            f"{table_path}.ingestion.required_metadata",
-            f"must include {sorted(metadata_required)}",
-        )
-    for column in required_metadata:
-        if column not in columns:
-            _fail(f"{table_path}.ingestion.required_metadata", f"unknown contracted column {column!r}")
-
-    operation_column = _identifier(ingestion.get("operation_column"), f"{table_path}.ingestion.operation_column")
-    business_date_column = _identifier(ingestion.get("business_date_column"), f"{table_path}.ingestion.business_date_column")
-    transfer_column = _identifier(ingestion.get("transfer_column"), f"{table_path}.ingestion.transfer_column")
-    for key, value in (("operation_column", operation_column), ("business_date_column", business_date_column), ("transfer_column", transfer_column)):
-        if value not in columns:
-            _fail(f"{table_path}.ingestion.{key}", f"unknown contracted column {value!r}")
-    operations = ingestion.get("operations")
-    if (
-        not isinstance(operations, list)
-        or any(not isinstance(operation, str) for operation in operations)
-        or set(operations) != {"I", "U", "D", "B"}
-        or len(operations) != 4
-    ):
-        _fail(f"{table_path}.ingestion.operations", "must contain I, U, D, and B exactly once")
-    if operation_column != "_op" or business_date_column != "_business_date" or transfer_column != "_transfer_id":
-        _fail(f"{table_path}.ingestion", "operation, business-date, and transfer columns must use the canonical Raw envelope")
-    if columns.get(business_date_column) != "date":
-        _fail(f"{table_path}.ingestion.business_date_column", "must have type date")
-    if not {"_dataset_id", "_batch_id", "_change_id"}.issubset(change_keys):
-        _fail(f"{table_path}.ingestion.change_keys", "must identify dataset, batch, and change")
-    if not {"_dataset_id", "_source_row_id"}.issubset(entity_keys):
-        _fail(f"{table_path}.ingestion.entity_keys", "must identify dataset and stable source row")
-    if not {"_batch_sequence", "_change_id"}.issubset(source_order):
-        _fail(f"{table_path}.ingestion.source_order", "must order by batch sequence and change id")
-    if ingestion.get("history_policy") != "retain_until_explicit_dataset_retirement":
-        _fail(f"{table_path}.ingestion.history_policy", "unsupported Raw history policy")
-    if ingestion.get("batch_visibility") != "completed_source_batch_and_acknowledged_raw_transfer":
-        _fail(f"{table_path}.ingestion.batch_visibility", "unsupported Raw batch visibility policy")
-    staging = _object(ingestion.get("staging"), f"{table_path}.ingestion.staging")
-    if staging != {
-        "manifest_version": 1,
-        "file_format": "parquet",
-        "compression": "zstd",
-        "target_file_size_bytes": 134217728,
-        "max_rows_per_chunk": 50000,
-        "commit_marker": "COMMITTED.json",
-        "eligibility": "completed_postgres_batch_and_validated_manifest",
-    }:
-        _fail(f"{table_path}.ingestion.staging", "must define the typed immutable batch staging contract")
-    if ingestion["source_table"] != table_path.rsplit(".", 1)[-1]:
-        _fail(f"{table_path}.ingestion.source_table", "must match the Raw table name")
-
-    metadata_types = {
-        "_dataset_id": {"string"},
-        "_batch_id": {"string"},
-        "_batch_sequence": {"bigint"},
-        "_change_id": {"bigint"},
-        "_source_row_id": {"string"},
-        "_op": {"string"},
-        "_business_date": {"date"},
-        "_captured_at": {"timestamp", "timestamp_ntz"},
-        "_transfer_id": {"string"},
-        "_ingest_run_id": {"string"},
-        "_ingest_ts": {"timestamp", "timestamp_ntz"},
-        "_source_system": {"string"},
-        "_source_table": {"string"},
-        "_contract_version": {"int"},
-    }
-    for column, allowed_types in metadata_types.items():
-        if columns.get(column) not in allowed_types:
-            _fail(
-                f"{table_path}.ingestion.required_metadata",
-                f"{column} must have one of {sorted(allowed_types)}",
-            )
-
-    result = dict(ingestion)
-    result.update(
-        change_keys=change_keys,
-        entity_keys=entity_keys,
-        source_order=source_order,
-        operations=tuple(operations),
-        business_columns=business_columns,
-        required_metadata=required_metadata,
-    )
-    return result
-
-
 def _validate_ampere_raw(
     path: str, name: str, raw: Any, columns: list[dict[str, Any]]
 ) -> dict[str, Any]:
@@ -366,23 +244,22 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
         raise ContractError(f"Cannot read contract {contract_path}: {exc}") from exc
     root = _object(raw, "contract")
     version = root.get("contract_version")
-    if type(version) is not int or version not in (7, 8, CONTRACT_VERSION):
-        _fail("contract_version", f"expected 7, 8 or {CONTRACT_VERSION}")
-    expected_layers = {7: LEGACY_LAYERS, 8: RAW_LAYERS, CONTRACT_VERSION: LAYERS}[version]
+    if type(version) is not int or version != CONTRACT_VERSION:
+        _fail("contract_version", f"expected {CONTRACT_VERSION}")
     catalog = _object(root.get("catalog"), "catalog")
     ampere = _object(catalog.get("ampere"), "catalog.ampere")
     layers = _object(ampere.get("layers"), "catalog.ampere.layers")
-    if set(layers) != set(expected_layers):
-        _fail("catalog.ampere.layers", f"must declare {', '.join(expected_layers)}")
+    if set(layers) != set(LAYERS):
+        _fail("catalog.ampere.layers", f"must declare {', '.join(LAYERS)}")
     inventory_raw = _object(ampere.get("table_inventory"), "catalog.ampere.table_inventory")
-    if set(inventory_raw) != {*expected_layers, "total"}:
-        _fail("catalog.ampere.table_inventory", f"must declare counts for {', '.join(expected_layers)} and total")
+    if set(inventory_raw) != {*LAYERS, "total"}:
+        _fail("catalog.ampere.table_inventory", f"must declare counts for {', '.join(LAYERS)} and total")
     inventory: dict[str, int] = {}
     for name, value in inventory_raw.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             _fail(f"catalog.ampere.table_inventory.{name}", "must be a positive integer")
         inventory[name] = value
-    if inventory["total"] != sum(inventory[layer] for layer in expected_layers):
+    if inventory["total"] != sum(inventory[layer] for layer in LAYERS):
         _fail("catalog.ampere.table_inventory.total", "must equal the sum of declared layer counts")
     profile_raw = _object(ampere.get("physical_profiles"), "catalog.ampere.physical_profiles")
     profiles = {
@@ -391,7 +268,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
     }
 
     resolved: dict[tuple[str, str], ResolvedTable] = {}
-    for layer in expected_layers:
+    for layer in LAYERS:
         layer_tables = _object(layers[layer], f"layers.{layer}")
         for raw_name, raw_table in layer_tables.items():
             name = _identifier(raw_name, f"layers.{layer}.{raw_name}")
@@ -455,12 +332,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
             write = _merge(profile.get("write", {}), table_profile.get("write", {}))
             publication = _validate_publication(layer.removeprefix("ampere_"), table_path, table.get("publication"), names)
             ingestion = None
-            if layer == "raw":
-                ingestion = _validate_ingestion(
-                    table_path, table.get("ingestion"),
-                    {column["name"]: column["type_text"] for column in columns},
-                )
-            elif layer == "ampere_raw":
+            if layer == "ampere_raw":
                 ingestion = _validate_ampere_raw(table_path, name, table.get("ingestion"), columns)
             elif table.get("ingestion") is not None:
                 _fail(f"{table_path}.ingestion", "is supported only for Raw tables")
@@ -483,7 +355,7 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
                         )
             resolved[(layer, name)] = ResolvedTable(
                 layer=layer,
-                namespace="ops" if layer == "bronze" and name == "bronze_apply_registry" else layer,
+                namespace=layer,
                 name=name,
                 columns=tuple(columns),
                 profile_name=profile_name,
@@ -500,9 +372,9 @@ def load_contract(path: str | Path = DEFAULT_CONTRACT_PATH) -> AmpereContract:
             )
     observed_inventory = {
         layer: sum(1 for table_layer, _ in resolved if table_layer == layer)
-        for layer in expected_layers
+        for layer in LAYERS
     }
-    for layer in expected_layers:
+    for layer in LAYERS:
         if observed_inventory[layer] != inventory[layer]:
             _fail(
                 f"catalog.ampere.table_inventory.{layer}",

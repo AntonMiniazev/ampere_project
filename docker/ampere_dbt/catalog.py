@@ -87,6 +87,14 @@ def attach_iceberg(con, layer: str, alias: str, *, read_only: bool) -> None:
     con.execute(f"ATTACH {literal(warehouse(layer))} AS {ident(alias)} (TYPE iceberg{mode})")
 
 
+def attach_pinned_input(con, workspace: Path, layer: str, *, read_only: bool) -> None:
+    """Attach the catalog and the local views that reference its pinned snapshots."""
+    attach_iceberg(con, layer, "published_input", read_only=True)
+    options = " (READ_ONLY)" if read_only else ""
+    pinned = literal(str(workspace.parent / "pinned.duckdb"))
+    con.execute(f"ATTACH {pinned} AS {ident(f'iceberg_{layer}')}{options}")
+
+
 def metadata(con, table: str) -> tuple[str, int | None]:
     """Read one table identity and current snapshot from its REST response."""
     row = con.execute(

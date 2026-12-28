@@ -9,7 +9,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from catalog import attach_iceberg, connect, literal, prepare_pinned, prepare_secrets, required, write_profile
+from catalog import attach_iceberg, attach_pinned_input, connect, prepare_pinned, prepare_secrets, required, write_profile
 from publish import attach_staged, load_models, publish, published_versions
 from scope import gold_months, prepare_changed_rows, prepare_previous_silver, write_affected_ids
 from tools.contracts.publications import begin, complete, save_work
@@ -27,8 +27,7 @@ def build(layer: str, mode: str, scratch: Path, job: dict) -> dict:
     changed = set()
     with connect(workspace) as con:
         prepare_secrets(con)
-        attach_iceberg(con, upstream, "published_input", read_only=True)
-        con.execute(f"ATTACH {literal(str(scratch / 'pinned.duckdb'))} AS iceberg_{upstream}")
+        attach_pinned_input(con, workspace, upstream, read_only=False)
         prepare_pinned(con, upstream, job["inputs"])
         if layer == "silver" and mode == "daily":
             changed = prepare_changed_rows(con, job["pending"])
@@ -66,6 +65,8 @@ def build(layer: str, mode: str, scratch: Path, job: dict) -> dict:
             prepare_previous_silver(con, job["previous"])
             months = job["work"].get("affected_months")
             if months is None:
+                # The post-dbt connection does not inherit dbt's attachments.
+                attach_pinned_input(con, workspace, upstream, read_only=True)
                 months = gold_months(con, changed)
                 save_work(layer, job["id"], {"affected_months": months})
         publish(con, layer, mode, specs, months, job["previous"])

@@ -8,9 +8,9 @@ from pathlib import Path
 
 def runtime_settings(workspace: Path) -> dict[str, object]:
     """Build the same bounded connection settings for every DuckDB process."""
-    secret_dir = Path(os.getenv("DUCKDB_SECRET_DIRECTORY", str(workspace.parent / "secret_store")))
+    secret_dir = Path(os.getenv("DUCKDB_SECRET_DIRECTORY", str(workspace.parent / "secrets")))
     temp_dir = Path(
-        os.getenv("DUCKDB_TEMP_DIRECTORY", str(workspace.parent / "duckdb_tmp"))
+        os.getenv("DUCKDB_TEMP_DIRECTORY", str(workspace.parent / "spill"))
     )
     secret_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     secret_dir.chmod(0o700)

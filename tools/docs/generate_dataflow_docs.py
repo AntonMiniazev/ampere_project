@@ -20,8 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATAFLOW_PATH = ROOT / "docs" / "dataflow" / "dataflow.yml"
 DIAGRAMS_DIR = ROOT / "docs" / "dataflow" / "diagrams"
 GENERATED_DIR = ROOT / "docs" / "dataflow" / "generated"
-TABLE_DEFINITIONS_PATH = ROOT / "dags" / "config" / "table_definitions.json"
-STREAM_GROUPS_PATH = ROOT / "dags" / "config" / "stream_groups.json"
+CONTRACT_PATH = ROOT / "tools" / "contracts" / "ampere_tables.json"
 DAGS_DIR = ROOT / "dags" / "my_dags"
 
 
@@ -181,141 +180,28 @@ def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def table_list_for_group(group_name: str, definitions: dict[str, Any]) -> list[str]:
-    """Return deterministic table names for one raw/bronze stream group."""
-    if group_name == "snapshots":
-        return sorted(str(item) for item in definitions.get("snapshots", []))
-    group_definition = definitions.get(group_name, {})
-    if isinstance(group_definition, dict):
-        return sorted(str(item) for item in group_definition)
-    return []
-
-
-def group_behavior(group_name: str, group_config: dict[str, Any]) -> tuple[str, str]:
-    """Translate current stream group config into raw and bronze behavior labels."""
-    partition_key = str(group_config.get("partition_key") or "-")
-    mode = str(group_config.get("mode") or "-")
-    lookback_days = int(group_config.get("lookback_days") or 0)
-    if group_name == "snapshots":
-        return (
-            f"Raw partition: {partition_key}",
-            "Bronze behavior: partition replacement",
-        )
-    if group_name == "mutable_dims":
-        return "Raw partition: extract_date + watermark", "Bronze behavior: merge"
-    if group_name == "events":
-        return (
-            f"Raw partition: {partition_key} + {lookback_days}-day lookback",
-            "Bronze behavior: merge",
-        )
-    return f"Raw partition: {partition_key}", f"Bronze behavior: {mode}"
-
-
 def write_table_groups() -> None:
-    """Render table group movement across the full source-to-gold pipeline."""
-    if TABLE_DEFINITIONS_PATH.exists() and STREAM_GROUPS_PATH.exists():
-        definitions = load_json(TABLE_DEFINITIONS_PATH)
-        stream_groups = load_json(STREAM_GROUPS_PATH)
-    else:
-        definitions = {
-            "snapshots": [
-                "stores",
-                "zones",
-                "product_categories",
-                "order_statuses",
-                "delivery_type",
-                "delivery_costing",
-                "assortment",
-            ],
-            "mutable_dims": {
-                "clients": {},
-                "delivery_resource": {},
-                "products": {},
-                "costing": {},
-            },
-            "facts": {
-                "orders": {},
-                "order_product": {},
-                "payments": {},
-            },
-            "events": {
-                "order_status_history": {},
-                "delivery_tracking": {},
-            },
-        }
-        stream_groups = [
-            {
-                "group": "snapshots",
-                "mode": "snapshot",
-                "partition_key": "snapshot_date",
-                "lookback_days": 0,
-            },
-            {
-                "group": "mutable_dims",
-                "mode": "incremental",
-                "partition_key": "extract_date",
-                "lookback_days": 0,
-            },
-            {
-                "group": "facts",
-                "mode": "incremental",
-                "partition_key": "event_date",
-                "lookback_days": 0,
-            },
-            {
-                "group": "events",
-                "mode": "incremental",
-                "partition_key": "event_date",
-                "lookback_days": 2,
-            },
-        ]
-
-    lines = [
-        "flowchart LR",
-        '    PG["PostgreSQL source"]',
-    ]
-    silver_labels = {
-        "snapshots": "Silver snapshot dimensions<br/>Reference lookups and denormalized labels",
-        "mutable_dims": "Silver mutable dimensions<br/>Current row plus valid_from / valid_to history",
-        "facts": "Silver facts<br/>Orders, order lines, payments, and reusable rollups",
-        "events": "Silver event facts<br/>Status and delivery event history with late-arrival tolerance",
-    }
-    gold_labels = {
-        "snapshots": "Gold reference lookups<br/>Stores and delivery tariff context",
-        "mutable_dims": "Gold dimensions and cost helpers<br/>Client/product/resource lookup and order-date product cost",
-        "facts": "Gold sales and margin facts<br/>Order sales, product cost, delivery cost, gross profit",
-        "events": "Gold delivery facts<br/>Delivery status timeline for BI consumption",
-    }
-    for group_config in stream_groups:
-        group_name = str(group_config.get("group") or "").strip()
-        if not group_name:
-            continue
-        node_prefix = node_id(group_name, "G")
-        tables = table_list_for_group(group_name, definitions)
-        table_label = ", ".join(tables) if tables else "No tables configured"
-        raw_label, bronze_label = group_behavior(group_name, group_config)
-        title = group_name.replace("_", " ").title()
-        lines.extend(
-            [
-                f'    {node_prefix}["{mermaid_text(title)}<br/>{mermaid_text(table_label)}"]',
-                f'    {node_prefix}_RAW["{mermaid_text(raw_label)}"]',
-                f'    {node_prefix}_BRONZE["{mermaid_text(bronze_label)}"]',
-                f'    {node_prefix}_SILVER["{mermaid_text(silver_labels.get(group_name, "Silver models"))}"]',
-                f'    {node_prefix}_GOLD["{mermaid_text(gold_labels.get(group_name, "Gold marts"))}"]',
-                f"    PG --> {node_prefix} --> {node_prefix}_RAW --> {node_prefix}_BRONZE --> {node_prefix}_SILVER --> {node_prefix}_GOLD",
-            ]
-        )
-
-    mermaid = "\n".join(lines) + "\n"
-    write_text(DIAGRAMS_DIR / "table_groups.mmd", mermaid)
-    write_mermaid_markdown(
-        GENERATED_DIR / "table_groups.md",
-        title="Table movement",
-        description=[
-            "This flowchart shows how source table groups move through Raw, Bronze, Silver, and Gold.",
-        ],
-        mermaid=mermaid,
-    )
+    """Render contracted inventories for the four Ampere Iceberg layers."""
+    layers = load_json(CONTRACT_PATH)["catalog"]["ampere"]["layers"]
+    lines = ["# Iceberg table inventory", ""]
+    diagram = ["flowchart LR"]
+    for index, (layer, tables) in enumerate(layers.items()):
+        diagram.append(f'    {layer}["{layer}<br/>{len(tables)} tables"]')
+        if index:
+            diagram.append(f"    {tuple(layers)[index - 1]} --> {layer}")
+        lines.extend([f"## {layer}", "", "| Table | Mode | Partition |", "|---|---|---|"])
+        for name, spec in sorted(tables.items()):
+            layout = spec["profile"]["physical_layout"]
+            partitions = ", ".join(
+                f"{part['transform']}({part['source']})" for part in layout.get("partition_spec", [])
+            ) or "Unpartitioned"
+            mode = spec.get("ingestion", {}).get("kind", spec.get("publication", {}).get(
+                "source_completeness", {}
+            ).get("daily_refresh", "current state"))
+            lines.append(f"| `{name}` | {mode} | {partitions} |")
+        lines.append("")
+    write_text(GENERATED_DIR / "table_groups.md", "\n".join(lines))
+    write_text(DIAGRAMS_DIR / "table_groups.mmd", "\n".join(diagram) + "\n")
 
 
 def literal_string(node: ast.AST | None) -> str | None:
@@ -499,10 +385,8 @@ def write_airflow_dag_orchestration() -> None:
         label = f"{dag_short_label(dag['dag_id'])}<br/>schedule: {schedule}"
         lines.append(f'    {node_id(dag["dag_id"], "D")}["{label}"]')
     lines.append("")
-    daily_id = "ampere__pre_raw__generators__daily"
-    if daily_id in dag_by_id:
-        lines.append(f"    START --> {node_id(daily_id, 'D')}")
-    lines.append(f"    START -. after cutover .-> {node_id('ampere__source__generators__daily', 'D')}")
+    daily_id = "ampere__source__generators__daily"
+    lines.append(f"    START --> {node_id(daily_id, 'D')}")
     for dag in dags:
         source_id = dag["dag_id"]
         for trigger in dag["triggers"]:
@@ -512,17 +396,10 @@ def write_airflow_dag_orchestration() -> None:
                 f'    {node_id(source_id, "D")} -->|"{label}"| {node_id(target, "D")}'
             )
 
-    lines.extend(
-        [
-            "",
-            f'    {node_id("ampere__pre_raw__generators__init", "D")}:::manual',
-            f'    {node_id("ampere__iceberg__catalog__init", "D")}:::manual',
-            f'    {node_id("ampere__iceberg__bronze__raw_to_iceberg__full_rebuild", "D")}:::manual',
-            f'    {node_id("ampere__iceberg__silver__dbt_duckdb__full_rebuild", "D")}:::manual',
-            f'    {node_id("ampere__iceberg__gold__dbt_duckdb__full_rebuild", "D")}:::manual',
-            "    classDef manual fill:#dbeafe,stroke:#2563eb,color:#111827,stroke-dasharray: 4 3",
-        ]
-    )
+    lines.append("")
+    for dag_id in [*pipeline["manual_rebuilds"], "ampere__source__generators__init"]:
+        lines.append(f"    {node_id(dag_id, 'D')}:::manual")
+    lines.append("    classDef manual fill:#dbeafe,stroke:#2563eb,color:#111827,stroke-dasharray: 4 3")
     mermaid = "\n".join(lines) + "\n"
     write_text(DIAGRAMS_DIR / "airflow_dags.mmd", mermaid)
 
@@ -531,7 +408,7 @@ def write_airflow_dag_orchestration() -> None:
         "",
         "Generated from the DAG definitions and `docs/dataflow/dataflow.yml`. The diagram shows configured handoffs independent of live pause state.",
         "",
-        "Keep the parallel generator paused during manual testing. Run each full rebuild separately in Bronze, Silver, Gold order. Daily runs stop at Gold until Curie cutover.",
+        "The scheduled generator starts daily ingestion and publication. Run each full rebuild separately in Bronze, Silver, Gold order. Curie refresh is controlled by the cache cutover flag.",
         "",
         "```mermaid",
         mermaid.rstrip(),
