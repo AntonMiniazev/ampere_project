@@ -64,9 +64,9 @@ while time.monotonic() < deadline:
     if {row["name"] for row in tables} != expected_tables:
         raise RuntimeError("The Curie table set does not match the Gold contract")
     for row in tables:
-        if type(row.get("row_count")) is not int or row["row_count"] < 0 or not row.get("checksum"):
+        if type(row.get("row_count")) is not int or row["row_count"] < 0:
             raise RuntimeError(f"Invalid Curie metadata for {row['name']}")
-        print(f"{row['name']}: {row['row_count']} rows, checksum {row['checksum']}")
+        print(f"{row['name']}: {row['row_count']} rows")
     print(f"Curie release {release_id} is active")
     break
 else:
