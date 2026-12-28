@@ -7,7 +7,7 @@ with actual_sales as (
         cast(sum(total_amount) as decimal(14, 4)) as sales_amount,
         count(distinct order_id)::bigint as order_count
     from {{ source('silver', 'fact_orders') }}
-    where latest_order_status_id = 3
+    where {{ ampere_is_delivered('latest_order_status') }}
       and order_date is not null
       and {{ ampere_gold_month_predicate("date_trunc('month', order_date)") }}
     group by 1, 2

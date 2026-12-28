@@ -29,21 +29,36 @@ BRONZE_ROWS = {
     "costing": [(21, 1, "2026-01-01", 3, None), (22, 1, "2026-01-05", 3, None)],
     "delivery_type": [(1, "Bicycle")],
     "delivery_costing": [(10, 1, 2)],
-    "order_statuses": [(1, "Placed"), (3, "Completed")],
-    "clients": [(1, "Customer", 1, "2026-01-01", "2026-01-09", True)],
+    "order_statuses": [(1, "Created"), (2, "Packing"), (3, "On delivery"), (4, "Delivered")],
+    "clients": [
+        (1, "Customer", 1, "2026-01-01", "2026-01-09", True),
+        (2, "Second customer", 1, "2026-01-01", None, False),
+    ],
     "delivery_resource": [(1, "Courier", 1, 1, "2026-01-01", "2026-01-01", True)],
-    "orders": [(100, 1, "2026-01-07", 1, 1, 10, 10, 1, 20)],
-    "order_product": [(100, "2026-01-07", 21, 1, 10), (100, "2026-01-07", 22, 1, 10)],
-    "order_status_history": [(100, 1, "2026-01-07 12:00:00"), (100, 3, "2026-01-07 12:30:00")],
+    "orders": [
+        (100, 1, "2026-01-07", 1, 1, 10, 10, 1, 20),
+        (101, 2, "2026-01-07", 1, 1, 10, 10, 1, 10),
+    ],
+    "order_product": [(100, "2026-01-07", 21, 1, 10), (100, "2026-01-07", 22, 1, 10), (101, "2026-01-07", 22, 1, 10)],
+    "order_status_history": [
+        (100, 1, "2026-01-07 12:00:00"),
+        (100, 3, "2026-01-07 12:15:00"),
+        (100, 4, "2026-01-07 12:30:00"),
+        (101, 1, "2026-01-07 12:00:00"),
+        (101, 3, "2026-01-07 12:15:00"),
+    ],
     "payments": [(100, 20, "card", "paid", "2026-01-07")],
-    "delivery_tracking": [(100, 1, "delivered", "2026-01-07 12:00:00", "2026-01-07 12:15:00", "2026-01-07 12:30:00")],
+    "delivery_tracking": [
+        (100, 1, "delivered", "2026-01-07 12:00:00", "2026-01-07 12:15:00", "2026-01-07 12:30:00"),
+        (101, 1, "picked_up", "2026-01-07 12:00:00", "2026-01-07 12:15:00", None),
+    ],
 }
 
 ICEBERG_TYPES = {"string": "VARCHAR", "timestamp_ntz": "TIMESTAMP"}
 
 
 def fixture(path: Path) -> None:
-    """Seed a single order spanning two physical versions of a logical product."""
+    """Seed delivered and in-transit orders across two physical product versions."""
     with duckdb.connect(str(path)) as con:
         con.execute("CREATE SCHEMA bronze")
         for spec in CONTRACT.layer_tables("ampere_bronze"):
@@ -111,14 +126,20 @@ class DbtFixtureTests(unittest.TestCase):
                         validate_staged_table(con, relation(f"iceberg_{layer}", layer, name), spec)
                 self.assertEqual(con.execute("""
                     SELECT transition_order, is_churned
-                    FROM iceberg_silver.silver.dim_client_preference_history ORDER BY transition_order
+                    FROM iceberg_silver.silver.dim_client_preference_history WHERE client_id = 1 ORDER BY transition_order
                 """).fetchall(), [(1, False), (2, True)])
                 self.assertEqual(con.execute("""
-                    SELECT order_id FROM iceberg_silver.silver.fact_delivery_tracking
-                """).fetchall(), [(100,)])
+                    SELECT order_id FROM iceberg_silver.silver.fact_delivery_tracking ORDER BY order_id
+                """).fetchall(), [(100,), (101,)])
                 self.assertEqual(con.execute("""
                     SELECT product_id, order_count FROM iceberg_gold.gold.marketing_product_sales_monthly_store
-                """).fetchall(), [(8, 1)])
+                """).fetchall(), [(8, 2)])
                 self.assertEqual(con.execute("""
                     SELECT delivered_order_count FROM iceberg_gold.gold.delivery_courier_performance_monthly_store
                 """).fetchall(), [(1,)])
+                self.assertEqual(con.execute("""
+                    SELECT client_id FROM iceberg_gold.gold.marketing_active_client_month
+                """).fetchall(), [(1,)])
+                self.assertEqual(con.execute("""
+                    SELECT sum(order_count) FROM iceberg_gold.gold.marketing_sales_budget_monthly_store
+                """).fetchone(), (1,))

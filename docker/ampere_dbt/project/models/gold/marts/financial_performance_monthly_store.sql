@@ -32,7 +32,7 @@ actuals as (
        and orders.order_date = product_costs.order_date
        and orders.store_id = product_costs.store_id
     left join delivery_costs on orders.order_id = delivery_costs.order_id
-    where orders.latest_order_status_id = 3
+    where {{ ampere_is_delivered('orders.latest_order_status') }}
       and orders.order_date is not null
       and {{ ampere_gold_month_predicate("date_trunc('month', orders.order_date)") }}
     group by 1, 2

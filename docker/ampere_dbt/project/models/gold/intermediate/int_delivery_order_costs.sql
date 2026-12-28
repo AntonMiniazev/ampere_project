@@ -5,7 +5,7 @@ with last_events as (
     from {{ source('silver', 'fact_delivery_tracking') }} as tracking
     join {{ source('silver', 'fact_orders') }} as orders on tracking.order_id = orders.order_id
     where tracking.delivered_at is not null
-      and orders.latest_order_status_id = 3
+      and {{ ampere_is_delivered('orders.latest_order_status') }}
       and {{ ampere_gold_month_predicate("date_trunc('month', orders.order_date)") }}
     qualify dense_rank() over (partition by tracking.order_id order by tracking.delivered_at desc) = 1
 ),
@@ -55,7 +55,7 @@ resolved as (
     left join resources on assignments.courier_id = resources.delivery_resource_id
     left join store_tariffs on orders.store_id = store_tariffs.store_id
       and resources.delivery_type_id = store_tariffs.delivery_type_id
-    where orders.latest_order_status_id = 3
+    where {{ ampere_is_delivered('orders.latest_order_status') }}
       and orders.order_date is not null
       and {{ ampere_gold_month_predicate("date_trunc('month', orders.order_date)") }}
 )
