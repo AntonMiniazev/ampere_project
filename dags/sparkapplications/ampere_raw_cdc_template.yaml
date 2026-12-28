@@ -1,4 +1,5 @@
 {% import "ampere_shared_jars.jinja" as ivy %}
+{% import "ampere_spark_history.jinja" as history %}
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
@@ -25,6 +26,7 @@ spec:
   restartPolicy:
     type: Never
   sparkConf:
+{{ history.spark_conf() | indent(4, true) }}
     spark.driver.extraClassPath: "{{ ivy.classpath(ivy.raw_jars) }}"
     spark.executor.extraClassPath: "{{ ivy.classpath(ivy.raw_jars) }}"
     spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
@@ -94,6 +96,7 @@ spec:
       - {name: stream-settings, mountPath: /etc/ampere-raw/config, readOnly: true}
       - {name: registry-ca, mountPath: /etc/ampere-raw/registry, readOnly: true}
     env:
+{{ history.driver_env() | indent(6, true) }}
       - &accessKey
         name: AWS_ACCESS_KEY_ID
         valueFrom:

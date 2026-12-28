@@ -1,4 +1,5 @@
 {% import "ampere_shared_jars.jinja" as ivy %}
+{% import "ampere_spark_history.jinja" as history %}
 {% set stage = 'maintenance' if task.task_id == 'compact__ampere_downstream' else task.task_id.rsplit('_', 1)[-1] %}
 {% set mode = 'full' if dag.dag_id.endswith('__full_rebuild') else 'daily' %}
 {% set candidate = params.bronze_image_override if stage == 'maintenance' else params.image_override %}
@@ -30,6 +31,7 @@ spec:
   restartPolicy:
     type: Never
   sparkConf:
+{{ history.spark_conf() | indent(4, true) }}
     spark.driver.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
     spark.executor.extraClassPath: "{{ ivy.classpath(ivy.storage_jars) }}"
     spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
@@ -78,6 +80,7 @@ spec:
         subPath: shared-jars
         readOnly: true
     env:
+{{ history.driver_env() | indent(6, true) }}
       - &accessKey
         name: AWS_ACCESS_KEY_ID
         valueFrom:

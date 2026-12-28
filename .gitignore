@@ -12,6 +12,7 @@ build/
 dist/
 wheels/
 *.bkp
+setup.cfg
 
 # =========================
 # Virtual environments / IDE

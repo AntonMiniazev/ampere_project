@@ -18,6 +18,8 @@ The manual weekly housekeeping DAG compacts only `ampere_raw`. Gold daily runs c
 
 Spark jobs use `ivy-cache/shared-jars/`. Silver and Gold use the matching DuckDB extensions from `ivy-cache/shared-duckdb-extensions/`. They keep credentials and spill files in a run-specific scratch directory which is removed when the run ends.
 
+Raw, Bronze and housekeeping use `ampere_spark_history.jinja` to configure driver event logging to `s3a://ampere-monitoring/spark-events/`. Include both macros in new SparkApplications. The driver uses `spark-event-writer` for the monitoring bucket and its usual storage credentials for data and checkpoints. Browse completed runs at `https://spark-history.local` within the 30-day MinIO retention window.
+
 ## Releases
 
 Use [candidate builds](../.github/workflows/build-ampere-v2-images.yml) for changed components. Explicitly dispatch builds for affected images after changes to shared inputs. A [coordinated release](../.github/workflows/release-ampere-v2-images.yml) promotes verified digests for a merged commit. Set `ampere_pipeline_image_tag` to the published tag. Per-run digest overrides support candidate testing.

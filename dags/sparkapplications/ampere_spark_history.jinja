@@ -1,0 +1,22 @@
+{% macro spark_conf() -%}
+spark.ui.enabled: "true"
+spark.eventLog.enabled: "true"
+spark.eventLog.dir: "s3a://ampere-monitoring/spark-events/"
+spark.eventLog.compress: "true"
+spark.eventLog.compression.codec: "zstd"
+spark.eventLog.rolling.enabled: "true"
+spark.eventLog.rolling.maxFileSize: "128m"
+# Hadoop resolves these references in the driver. Other buckets use the workload identity.
+spark.hadoop.fs.s3a.bucket.ampere-monitoring.aws.credentials.provider: org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider
+spark.hadoop.fs.s3a.bucket.ampere-monitoring.access.key: '${env.SPARK_EVENT_ACCESS_KEY}'
+spark.hadoop.fs.s3a.bucket.ampere-monitoring.secret.key: '${env.SPARK_EVENT_SECRET_KEY}'
+{%- endmacro %}
+
+{% macro driver_env() -%}
+- name: SPARK_EVENT_ACCESS_KEY
+  valueFrom:
+    secretKeyRef: {name: spark-event-writer, key: AWS_ACCESS_KEY_ID}
+- name: SPARK_EVENT_SECRET_KEY
+  valueFrom:
+    secretKeyRef: {name: spark-event-writer, key: AWS_SECRET_ACCESS_KEY}
+{%- endmacro %}
