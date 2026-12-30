@@ -375,6 +375,7 @@ def registered_day_factory(postgres_source_factory, generation_policy):
             seed=42,
             generator_config=config,
             request_id=None,
+            manual_run_id=None,
             arrival_end_hour=12,
             spec=None,
             runtime_policy=None,
@@ -412,6 +413,7 @@ def registered_day_factory(postgres_source_factory, generation_policy):
                 seed,
                 name_factory,
                 request_id=request_id,
+                manual_run_id=manual_run_id,
                 **options,
             )
 
@@ -474,6 +476,29 @@ def test_daily_retry_returns_original_batch(registered_day):
     with engine.connect() as connection:
         assert connection.scalar(text(f"SELECT count(*) FROM {ledger.source_schema}.orders")) == orders
         assert connection.scalar(select(func.count()).select_from(ledger.batches)) == 1
+
+
+@pytest.mark.parametrize("first_run", [None, "manual__first"])
+def test_manual_runs_add_orders_once_per_run(registered_day, first_run):
+    """A new trigger adds orders under the same policy, even after a full day."""
+    engine, ledger, dataset_id, day, run = registered_day
+
+    def order_ids():
+        with engine.connect() as connection:
+            return set(connection.scalars(text(f"SELECT id FROM {ledger.source_schema}.orders")))
+
+    original = run(manual_run_id=first_run)
+    previous = order_ids()
+    assert previous
+    for run_id in ("manual__second", "manual__third"):
+        extra = run(manual_run_id=run_id)
+        assert extra.request_id == run_id
+        assert previous < order_ids()
+        previous = order_ids()
+        assert run(manual_run_id=run_id) == extra
+        assert run(manual_run_id=first_run) == run() == original
+        assert order_ids() == previous
+    assert run(business_date=day + timedelta(days=1)).batch_sequence == 4
 
 
 def test_supplemental_request_resumes_after_committed_work_and_retries(registered_day):

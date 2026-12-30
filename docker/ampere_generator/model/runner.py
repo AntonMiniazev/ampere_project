@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from secrets import randbits
 from time import perf_counter
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import polars as pl
 import psutil
@@ -218,6 +218,7 @@ def run_business_day(
     batch_size: int,
     capture: RowCapture | None = None,
     supplemental: bool = False,
+    extra_demand: bool = False,
 ) -> BusinessDaySummary:
     """Simulate and write a business date inside the caller's transaction.
 
@@ -245,6 +246,7 @@ def run_business_day(
         batch_size: Maximum rows per SQL statement batch.
         capture: Optional callback for provisional PostgreSQL row images.
         supplemental: Whether to resume after existing same-date work.
+        extra_demand: Sample additional arrivals across the configured business hours.
 
     Returns:
         Counts for the date's writes, which remain provisional until commit.
@@ -274,6 +276,7 @@ def run_business_day(
         service_seconds=service_seconds,
         payment_method=payment_method,
         settlement_delay_days=settlement_delay_days,
+        extra_demand=extra_demand,
     ):
         written = apply_store_day(connection, schema, result, written, batch_size=batch_size, capture=capture)
         for mutation in result.mutations:
@@ -304,6 +307,7 @@ def _simulate_snapshot_day(
     service_seconds: int,
     payment_method: str,
     settlement_delay_days: int,
+    extra_demand: bool = False,
 ) -> Iterator[StoreDayResult]:
     """Yield each store's simulation result in store ID order.
 
@@ -324,6 +328,7 @@ def _simulate_snapshot_day(
         service_seconds: Most likely assignment-to-delivery duration in seconds.
         payment_method: Payment method assigned to new orders.
         settlement_delay_days: Days from order creation to planned payment.
+        extra_demand: Add manual demand while retaining each store's fulfillment progress.
 
     Yields:
         One store result containing its ordered mutations and next state.
@@ -360,6 +365,7 @@ def _simulate_snapshot_day(
             payment_method=payment_method,
             settlement_delay_days=settlement_delay_days,
             resume_at=resume_at,
+            extra_demand=extra_demand,
         )
 
 
@@ -377,6 +383,7 @@ def run_daily(
     contract_version: int,
     run_options: Mapping[str, int | str],
     request_id: str | None = None,
+    manual_run_id: str | None = None,
     force_inflation: bool = False,
 ) -> BatchRecord:
     """Commit one scheduled or supplemental request to PostgreSQL.
@@ -399,6 +406,7 @@ def run_daily(
         contract_version: Requested source contract version.
         run_options: Operating settings and SQL batch size for the write.
         request_id: Optional identifier for a supplemental daily request.
+        manual_run_id: Stable Airflow identity for a manual daily trigger.
         force_inflation: Whether to apply the catalog policy outside Mondays.
 
     Returns:
@@ -410,6 +418,8 @@ def run_daily(
     """
     if not policy_fingerprint.strip() or contract_version < 1:
         raise ValueError("A policy fingerprint and positive contract version are required")
+    if manual_run_id is not None and (not manual_run_id.strip() or request_id is not None):
+        raise ValueError("A manual run needs a nonblank ID and no explicit supplemental request")
     if request_id is not None:
         request_id = request_id.strip()
         if not request_id:
@@ -423,6 +433,15 @@ def run_daily(
         first_date = ledger.ensure_dataset(connection, dataset_id, day)
         ledger.upgrade_inflation_marker(connection)
         batch = ledger.find(connection, dataset_id, day, request_id)
+        batch_id = None
+        if manual_run_id is not None:
+            # The first run still needs a canonical row (NULL request_id). A stable
+            # batch UUID distinguishes its retry from a later manual trigger.
+            batch_id = uuid5(dataset_id, manual_run_id)
+            if batch is not None and batch.batch_id != batch_id:
+                request_id = manual_run_id
+                batch = ledger.find(connection, dataset_id, day, request_id)
+                batch_id = None
         if root_seed is None:
             root_seed = batch.scenario_seed if batch is not None else randbits(63)
         if batch is not None:
@@ -443,9 +462,11 @@ def run_daily(
                 policy_fingerprint,
                 contract_version,
                 request_id=request_id,
+                batch_id=batch_id,
             )
             catalog_counts = _revise_catalog(connection, ledger, dataset_id, day, root_seed, force_inflation)
-            run_business_day(
+            extra_demand = manual_run_id is not None and request_id is not None
+            summary = run_business_day(
                 connection,
                 ledger.source_schema,
                 day,
@@ -454,8 +475,11 @@ def run_daily(
                 root_seed,
                 name_factory,
                 supplemental=request_id is not None,
+                extra_demand=extra_demand,
                 **run_options,
             )
+            if extra_demand and not summary.orders_inserted:
+                raise ValueError("No additional orders generated. Rolling back the manual batch.")
             batch = ledger.complete(connection, batch, inflation_evaluated=catalog_counts is not None)
             elapsed_seconds = perf_counter() - started
             _log_progress(day, "written", elapsed_seconds)

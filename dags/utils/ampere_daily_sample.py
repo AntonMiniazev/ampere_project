@@ -27,8 +27,11 @@ engine = create_engine(
     connect_args={"connect_timeout": 10},
 )
 with engine.connect() as connection:
-    batch = ledger.find(connection, dataset_id, day)
-    if batch is None or batch.status != "completed":
+    run_id = os.environ.get("AMPERE_MANUAL_RUN_ID")
+    batch = ledger.find(connection, dataset_id, day, run_id) if run_id else None
+    if batch is None:
+        batch = ledger.find(connection, dataset_id, day)
+    if batch is None or batch.business_date != day or batch.status != "completed":
         raise RuntimeError("The requested generation has no completed batch")
     order_id = connection.scalar(
         select(orders.c.id).where(orders.c.order_date == day).order_by(orders.c.id.desc()).limit(1)

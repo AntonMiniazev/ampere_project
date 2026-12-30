@@ -362,6 +362,7 @@ class BatchLedger:
         policy_fingerprint: str,
         contract_version: int,
         request_id: str | None = None,
+        batch_id: UUID | None = None,
     ) -> BatchRecord:
         """Start a request at the next valid ledger position.
 
@@ -375,6 +376,7 @@ class BatchLedger:
             policy_fingerprint: Hash of the business policy.
             contract_version: Source contract version to record.
             request_id: Optional identifier for a supplemental daily request.
+            batch_id: Stable identity when a manual run starts the business date.
 
         Returns:
             New ledger record with started status.
@@ -394,7 +396,7 @@ class BatchLedger:
             connection.execute(
                 self.batches.insert()
                 .values(
-                    batch_id=uuid4(),
+                    batch_id=batch_id or uuid4(),
                     dataset_id=dataset_id,
                     business_date=day,
                     batch_sequence=sequence,

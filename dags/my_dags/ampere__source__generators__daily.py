@@ -19,6 +19,11 @@ from utils.ampere_daily_sample import SAMPLE_COMMAND
 
 DAG_ID = "ampere__source__generators__daily"
 RUN_DATE = "{{ params.run_date or dag_run.run_after.strftime('%Y-%m-%d') }}"
+DAILY_ENV = {
+    **GENERATOR_ENV,
+    # A task retry keeps the same run ID. Each new manual trigger gets its own batch.
+    "AMPERE_MANUAL_RUN_ID": "{{ dag_run.run_id if dag_run.run_type == 'manual' else '' }}",
+}
 
 default_args = {
     "owner": "airflow",
@@ -39,7 +44,7 @@ with DAG(
             None,
             type=["null", "string"],
             format="date",
-            description="Optional business date. Defaults to the date the run is due.",
+            description="Defaults to the run date. A new manual run adds orders on the latest completed date.",
         ),
         "image_override": image_override_param("ampere-generator"),
     },
@@ -49,7 +54,7 @@ with DAG(
         task_id="run__source__generate_daily",
         name="ampere-source-generator-daily",
         image=GENERATOR_IMAGE,
-        env_vars=GENERATOR_ENV.copy(),
+        env_vars=DAILY_ENV.copy(),
         secrets=pod_secrets(DAG_ID),
         image_pull_secrets=pod_image_pull_secrets(DAG_ID),
         arguments=[
@@ -70,7 +75,7 @@ with DAG(
         image=GENERATOR_IMAGE,
         cmds=["python", "-c"],
         arguments=[SAMPLE_COMMAND, RUN_DATE],
-        env_vars=GENERATOR_ENV.copy(),
+        env_vars=DAILY_ENV.copy(),
         secrets=pod_secrets(DAG_ID),
         image_pull_secrets=pod_image_pull_secrets(DAG_ID),
         do_xcom_push=True,
