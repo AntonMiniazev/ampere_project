@@ -6,12 +6,15 @@ RELEASE_TAG_VARIABLE = "ampere_pipeline_image_tag"
 REGISTRY = "ghcr.io/antonminiazev"
 
 
-def image_override_param(package: str) -> Param:
+def image_override_param(package: str, *, required: bool = False) -> Param:
     """Accept only a digest reference for the DAG's own GHCR package."""
+    pattern = rf"^ghcr\.io/antonminiazev/{package}@sha256:[0-9a-f]{{64}}$"
+    if required:
+        return Param(type="string", pattern=pattern, description="Required GHCR candidate digest for this trial.")
     return Param(
         None,
         type=["null", "string"],
-        pattern=rf"^ghcr\.io/antonminiazev/{package}@sha256:[0-9a-f]{{64}}$",
+        pattern=pattern,
         description="Optional GHCR candidate digest for this run.",
     )
 

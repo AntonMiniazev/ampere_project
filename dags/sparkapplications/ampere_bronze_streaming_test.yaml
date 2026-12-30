@@ -1,0 +1,2 @@
+{% set streaming_trial = true %}
+{% include "ampere_bronze_template.yaml" %}

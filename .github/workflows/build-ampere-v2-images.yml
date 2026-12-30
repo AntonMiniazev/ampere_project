@@ -8,6 +8,7 @@ on:
       - "docker/ampere_generator/**"
       - "docker/ampere_raw/**"
       - "docker/ampere_bronze/**"
+      - "docker/ampere_bronze_spark_streaming/**"
       - "docker/ampere_dbt/**"
   pull_request:
     branches: [main]
@@ -138,7 +139,11 @@ jobs:
           uv sync --locked --all-packages
           uv run --no-sync ruff check --config pyproject.toml "$FOLDER"
           case "$FOLDER" in
-            docker/ampere_bronze) export PYTHONPATH=docker ;;
+            docker/ampere_bronze)
+              export PYTHONPATH=docker
+              uv run --no-sync ruff check --config pyproject.toml docker/ampere_bronze_spark_streaming
+              uv run --no-sync python -m pytest docker/ampere_bronze_spark_streaming/tests -q --tb=short
+              ;;
             docker/ampere_dbt)
               export PYTHONPATH="$FOLDER"
               export AMPERE_DBT_TEST_COMMAND="uvx --from $(sed -n '/^dbt==/p' "$FOLDER/requirements.txt") dbt"
@@ -177,6 +182,7 @@ jobs:
               ;;
             ampere-bronze)
               docker run --rm --entrypoint python "$CANDIDATE" -m ampere_bronze.main --help
+              docker run --rm --entrypoint python "$CANDIDATE" -m ampere_bronze_spark_streaming.main --help
               ;;
             ampere-dbt)
               docker run --rm --entrypoint python "$CANDIDATE" -m unittest discover -s /app/tests
