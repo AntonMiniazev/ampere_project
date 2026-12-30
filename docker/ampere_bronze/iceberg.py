@@ -173,16 +173,18 @@ def month_predicate(images: DataFrame, table: Table) -> str:
     return " AND (" + " OR ".join(sorted(ranges)) + ")"
 
 
-def merge_table(spark: SparkSession, staged: DataFrame, table: Table, changes: DataFrame) -> None:
+def merge_table(spark: SparkSession, staged: DataFrame, table: Table, changes: DataFrame | None) -> None:
     """Apply a staged daily increment by physical key, including deletes."""
     condition = " AND ".join(f"target.{key} = source.{key}" for key in map(quote_identifier, table.keys))
+    if changes is not None:
+        condition += month_predicate(changes, table)
     assignment = ", ".join(f"target.{col} = source.{col}" for col in map(quote_identifier, table.columns))
     names = ", ".join(map(quote_identifier, table.columns))
     values = ", ".join(f"source.{col}" for col in map(quote_identifier, table.columns))
     spark.sql(
         f"""
         MERGE INTO {table.target} AS target
-        USING {{rows}} AS source ON {condition}{month_predicate(changes, table)}
+        USING {{rows}} AS source ON {condition}
         WHEN MATCHED AND source._op = 'd' THEN DELETE
         WHEN MATCHED THEN UPDATE SET {assignment}
         WHEN NOT MATCHED AND source._op <> 'd' THEN INSERT ({names}) VALUES ({values})

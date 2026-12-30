@@ -12,6 +12,14 @@ The [flow diagram](dataflow/generated/project_dataflow.md), [DAG graph](dataflow
 
 Contract v10 declares 16 Raw, 16 Bronze, 18 Silver and eight Gold tables. Regenerate the Raw and Bronze definitions after source schema changes with `uv run --locked python -m tools.contracts.generate_ampere_raw`. Maintain Silver and Gold definitions in the contract and dbt project.
 
+## Bronze streaming trial
+
+The manual DAG `ampere__bronze__spark_streaming__test` requires an `image_override` of the form `ghcr.io/antonminiazev/ampere-bronze@sha256:<64 lowercase hex digits>`. The candidate includes the experimental package. The DAG uses the Raw mutation pool and has no downstream handoff.
+
+Start with the default `table=order_product`. Each AvailableNow query reads production Raw and merges into its own `ampere_bronze.test_<table>` with a stable checkpoint under `s3a://ampere-bronze/experiments/bronze-streaming/v1/<table>`. Run again after a new Raw publication to measure incremental processing. Select `all` to run dimensions then facts sequentially.
+
+The default `compare=published` compares every business row with the matching completed Bronze snapshot. When the latest publication covers different input, it reconstructs the expected output from the fixed Raw snapshot. Use `rebuild` to force that check or `off` to measure the stream alone. Compare the logged stream time separately from validation. Cross-batch ordering and replay parity must be established before production adoption.
+
 ## Runtime
 
 The manual weekly housekeeping DAG compacts only `ampere_raw`. Gold daily runs can explicitly request compaction of Bronze, Silver and Gold. Both paths retain snapshots for retry and time travel.

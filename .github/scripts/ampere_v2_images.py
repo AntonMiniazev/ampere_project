@@ -22,12 +22,13 @@ CONTRACT_INPUTS = (
     "tools/contracts/ampere_contract.py",
     "tools/contracts/ampere_tables.json",
 )
+BRONZE_STREAMING = "docker/ampere_bronze_spark_streaming"
 IMAGES = {
     "ampere-bootstrap": ("docker/ampere_bootstrap", WORKSPACE_INPUTS + CONTRACT_INPUTS),
     "ampere-generator": ("docker/ampere_generator", WORKSPACE_INPUTS),
     "ampere-bronze": (
         "docker/ampere_bronze",
-        CONTRACT_INPUTS + ("tools/contracts/spark_conformance.py", "tools/contracts/publications.py"),
+        CONTRACT_INPUTS + ("tools/contracts/spark_conformance.py", "tools/contracts/publications.py", BRONZE_STREAMING),
     ),
     "ampere-dbt": (
         "docker/ampere_dbt",
@@ -82,7 +83,10 @@ def get_matrix(rev, base=None, image=None, reuse_owner=None):
     matrix = [
         {"image": name, "folder": folder, "fingerprint": fingerprint(name, rev)}
         for name, (folder, _) in IMAGES.items()
-        if name == image or (image is None and any(path.startswith(folder + "/") for path in changed))
+        if name == image or (image is None and any(
+            path.startswith(folder + "/") or (name == "ampere-bronze" and path.startswith(BRONZE_STREAMING + "/"))
+            for path in changed
+        ))
     ]
     if not reuse_owner:
         return matrix
