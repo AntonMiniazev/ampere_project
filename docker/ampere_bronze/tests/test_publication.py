@@ -76,6 +76,11 @@ def test_seed_checkpoint_requires_an_append_chain():
     first = {"snapshot-id": 1, "timestamp-ms": 100, "summary": {"operation": "append"}}
     second = {"snapshot-id": 2, "parent-snapshot-id": 1, "timestamp-ms": 200, "summary": {"operation": "append"}}
     assert append_boundary({"snapshots": [first, second]}, 1, 2) == 101
+    third = {"snapshot-id": 3, "parent-snapshot-id": 2, "timestamp-ms": 300, "summary": {"operation": "append"}}
+    assert append_boundary({"snapshots": [first, second, third]}, 1, 3) == 101
+    third["timestamp-ms"] = 199
+    with pytest.raises(RuntimeError, match="timestamps regressed"):
+        append_boundary({"snapshots": [first, second, third]}, 1, 3)
     with pytest.raises(RuntimeError, match="checkpoint"):
         append_boundary({"snapshots": [second]}, 1, 2)
     second["summary"]["operation"] = "overwrite"

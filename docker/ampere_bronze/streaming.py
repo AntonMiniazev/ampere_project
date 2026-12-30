@@ -21,7 +21,7 @@ def append_boundary(metadata: dict, previous: int | None, head: int) -> int | No
         if snapshot["summary"]["operation"] not in {"append", "replace"}:
             raise RuntimeError("Raw contains a non-append data change. Rebuild Bronze.")
         timestamp = snapshot["timestamp-ms"]
-        if last_timestamp is not None and timestamp < last_timestamp:
+        if last_timestamp is not None and timestamp > last_timestamp:
             raise RuntimeError("Raw snapshot timestamps regressed")
         if timestamp != last_timestamp:
             repeated_timestamp = None
