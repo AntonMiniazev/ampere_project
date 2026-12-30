@@ -68,6 +68,6 @@ class RuntimeTests(TestCase):
             for name, value in patch_outputs.items():
                 stack.enter_context(patch(f"run.{name}", return_value=value))
             stack.enter_context(patch("run.gold_months", side_effect=month_scope))
-            job = {"id": "silver-test", "inputs": {}, "previous": {}, "pending": [], "work": {}}
+            job = {"id": "silver-test", "inputs": {"tables": {}}, "previous_inputs": {"tables": {}}, "previous": {}, "pending": [], "work": {}}
             result = build("silver", "daily", Path("scratch"), job)
         self.assertEqual(result["affected_months"], ["2026-05-01"])

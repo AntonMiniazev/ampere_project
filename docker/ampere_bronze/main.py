@@ -1,4 +1,4 @@
-"""Run a single Bronze stage against an immutable set of Raw table versions."""
+"""Run Bronze streaming or rebuild against a published Raw boundary."""
 
 from argparse import ArgumentParser
 from collections.abc import Iterable
@@ -11,7 +11,7 @@ from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
-from pyspark.sql import SparkSession, functions as F
+from pyspark.sql import SparkSession
 
 from ampere_bronze.iceberg import (
     BRONZE_CATALOG,
@@ -20,21 +20,20 @@ from ampere_bronze.iceberg import (
     Table,
     current_version,
     latest_events,
-    merge_table,
     read_version,
     replace_table,
-    stage_changes,
     validate_events,
     validate_target,
     validate_winners,
 )
 from ampere_bronze.maintenance import CATALOGS as MAINTENANCE_CATALOGS, compact
 from tools.contracts.ampere_contract import load_contract
+from ampere_bronze.streaming import stream_table
 from tools.contracts.publications import begin, complete, save_work
 
 logger = logging.getLogger("ampere_bronze")
 LAYER = "bronze"
-STATE_VERSION = 1
+STATE_VERSION = 2
 RAW_PUBLICATIONS = "s3a://ampere-raw/checkpoints/ampere_raw/publications"
 
 
@@ -51,7 +50,7 @@ def table_specs() -> tuple[Table, ...]:
 
 
 def work_location(prefix: str, publication_id: str) -> str:
-    """Use a stable directory per publication under an isolated S3 prefix."""
+    """Allocate a retry-stable directory when a new checkpoint is needed."""
     location = urlsplit(prefix)
     if (
         location.scheme != "s3a"
@@ -95,94 +94,20 @@ def freeze_input(spark: SparkSession, tables: Iterable[Table], root: str, input_
         "version": STATE_VERSION,
         "root": root,
         "raw": versions,
-        "prepared": {},
         "tables": {},
-        "changes": {},
     }
 
 
-def delete_finished_staging(spark: SparkSession, root: str) -> None:
-    """Free staged winners after publication and retain downstream change images."""
+def rebuild_table(spark: SparkSession, table: Table, source: dict) -> None:
+    """Recover a complete target from one pinned Raw snapshot."""
+    raw = read_version(spark, table.source, source)
+    validate_events(raw, table)
+    winners = latest_events(raw, table).persist()
     try:
-        path = spark._jvm.org.apache.hadoop.fs.Path(f"{root}/winners")
-        fs = path.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
-        if fs.exists(path) and not fs.delete(path, True):
-            logger.warning("Could not remove Bronze staging at %s", path)
-    except Exception:
-        logger.warning("Could not remove Bronze staging at %s", root, exc_info=True)
-
-
-def prepare_table(
-    spark: SparkSession,
-    table: Table,
-    mode: str,
-    raw_version: dict[str, Any],
-    before: dict[str, Any] | None,
-    prefix: str,
-) -> dict[str, Any]:
-    """Stage the winning rows and prior relationships used for a retry."""
-    validate_target(spark, table)
-    initial = current_version(spark, table.target)
-    prior = before or initial
-
-    if mode == "daily":
-        if before is None:
-            raise RuntimeError(f"Missing Bronze baseline for {table.name}. Start a full rebuild.")
-        if initial["uuid"] != before["uuid"]:
-            raise RuntimeError(f"{table.target} was recreated. Start a full rebuild.")
-        if raw_version["uuid"] != before["raw_uuid"]:
-            raise RuntimeError(f"{table.source} was recreated. Start a full rebuild.")
-
-    raw = read_version(spark, table.source, raw_version)
-    low = prior.get("source_order") if mode == "daily" else None
-    if mode == "daily" and raw_version["snapshot_id"] == prior["raw_snapshot_id"]:
-        return {"target_uuid": initial["uuid"], "high": low, "staged": None, "changes": None}
-
-    high = raw.agg(F.max("_source_order").alias("high")).first()["high"]
-    if low is not None and (high is None or high < low):
-        raise RuntimeError(f"Raw source order regressed for {table.name}. Start a full rebuild.")
-    if mode == "daily" and low == high:
-        return {"target_uuid": initial["uuid"], "high": high, "staged": None, "changes": None}
-
-    changes = raw.where(F.col("_source_order") > F.lit(low)) if low is not None else raw
-    validate_events(changes, table)
-    staged = f"{prefix}/winners/{table.name}"
-    latest_events(changes, table).write.mode("overwrite").parquet(staged)
-    winners = spark.read.parquet(staged)
-    validate_winners(winners, table)
-    change_path = None
-    if mode == "daily":
-        change_path = f"{prefix}/changes/{table.name}"
-        stage_changes(spark, winners, table, prior, change_path)
-    return {"target_uuid": initial["uuid"], "high": high, "staged": staged, "changes": change_path}
-
-
-def apply_table(
-    spark: SparkSession,
-    table: Table,
-    mode: str,
-    raw_version: dict[str, Any],
-    prepared: dict[str, Any],
-) -> dict[str, Any]:
-    """Commit one table and record its exact output version."""
-    if current_version(spark, table.source)["uuid"] != raw_version["uuid"]:
-        raise RuntimeError(f"{table.source} was recreated during publication")
-    current = current_version(spark, table.target)
-    if current["uuid"] != prepared["target_uuid"]:
-        raise RuntimeError(f"{table.target} was recreated during publication")
-    if prepared["staged"] is not None:
-        staged = spark.read.parquet(prepared["staged"])
-        if mode == "full":
-            replace_table(staged, table)
-        else:
-            merge_table(spark, staged, table, spark.read.parquet(prepared["changes"]))
-        current = current_version(spark, table.target)
-    return {
-        **current,
-        "raw_uuid": raw_version["uuid"],
-        "raw_snapshot_id": raw_version["snapshot_id"],
-        "source_order": prepared["high"],
-    }
+        validate_winners(winners, table)
+        replace_table(winners, table)
+    finally:
+        winners.unpersist()
 
 
 def run(
@@ -193,11 +118,9 @@ def run(
     input_id: str | None,
     root: str,
 ) -> None:
-    """Resume prepared tables and publish only after both stages complete."""
+    """Resume finished tables and publish only after both stages complete."""
     publication = begin(LAYER, publication_id, mode, input_id)
     if publication["completed"]:
-        if publication["previous"].get("work_root") == root:
-            delete_finished_staging(spark, root)
         logger.info("Bronze publication already complete id=%s", publication_id)
         return
 
@@ -223,14 +146,22 @@ def run(
             continue
         started = monotonic()
         raw_version = work["raw"][table.name]
-        prepared = work["prepared"].get(table.name)
-        if prepared is None:
-            prepared = prepare_table(spark, table, mode, raw_version, previous.get(table.name), root)
-            work["prepared"][table.name] = prepared
-            save_work(LAYER, publication_id, work)
-        work["tables"][table.name] = apply_table(spark, table, mode, raw_version, prepared)
-        if prepared["changes"] is not None:
-            work["changes"][table.name] = prepared["changes"]
+        validate_target(spark, table)
+        before = previous.get(table.name)
+        checkpoint = None
+        if mode == "full":
+            rebuild_table(spark, table, raw_version)
+        else:
+            if current_version(spark, table.target)["uuid"] != before["uuid"]:
+                raise RuntimeError(f"{table.target} was recreated. Rebuild Bronze.")
+            checkpoint = stream_table(spark, table, raw_version, before, root)
+        spark.catalog.refreshTable(table.target)
+        work["tables"][table.name] = {
+            **current_version(spark, table.target),
+            "raw_uuid": raw_version["uuid"],
+            "raw_snapshot_id": raw_version["snapshot_id"],
+            "checkpoint": checkpoint,
+        }
         save_work(LAYER, publication_id, work)
         logger.info("Bronze table complete mode=%s table=%s seconds=%.1f", mode, table.name, monotonic() - started)
 
@@ -244,12 +175,7 @@ def run(
             output = work["tables"][table.name]
             if current["uuid"] != output["uuid"] or current["snapshot_id"] != output["snapshot_id"]:
                 raise RuntimeError(f"{table.target} changed outside the pending publication")
-        complete(
-            LAYER,
-            publication_id,
-            {"tables": work["tables"], "changes": work["changes"], "work_root": root},
-        )
-        delete_finished_staging(spark, root)
+        complete(LAYER, publication_id, {"tables": work["tables"]})
         logger.info("Bronze publication complete id=%s", publication_id)
 
 

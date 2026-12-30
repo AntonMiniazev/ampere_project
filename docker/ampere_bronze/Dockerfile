@@ -20,7 +20,6 @@ COPY tools/__init__.py ./tools/
 COPY tools/contracts/__init__.py tools/contracts/ampere_contract.py tools/contracts/ampere_tables.json ./tools/contracts/
 COPY tools/contracts/spark_conformance.py tools/contracts/publications.py ./tools/contracts/
 COPY docker/ampere_bronze/*.py ./ampere_bronze/
-COPY docker/ampere_bronze_spark_streaming/*.py ./ampere_bronze_spark_streaming/
 
 USER 185
 RUN python -B -m ampere_bronze.main --help \

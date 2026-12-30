@@ -130,54 +130,14 @@ def validate_winners(winners: DataFrame, table: Table) -> None:
         raise ValueError(f"Conflicting winning Raw events for {table.source}")
 
 
-def stage_changes(
-    spark: SparkSession,
-    winners: DataFrame,
-    table: Table,
-    before: dict[str, Any],
-    path: str,
-) -> None:
-    """Persist changed keys and both row images before touching Bronze."""
-    affected = winners.select(*table.keys)
-    old = (
-        read_version(spark, table.target, before)
-        .join(affected, list(table.keys), "inner")
-        .select(*table.columns, F.lit("old").alias("_side"))
-    )
-    new = winners.where(F.col("_op") != "d").select(*table.columns, F.lit("new").alias("_side"))
-    old.unionByName(new).write.mode("overwrite").parquet(path)
-
-
 def replace_table(staged: DataFrame, table: Table) -> None:
     """Atomically replace the initialized table while retaining its layout."""
     staged.where(F.col("_op") != "d").select(*table.columns).writeTo(table.target).overwrite(F.lit(True))
 
 
-def month_predicate(images: DataFrame, table: Table) -> str:
-    """Restrict target scans to months represented by old and new row images."""
-    spec = table.bronze.partition_spec
-    if len(spec) != 1 or spec[0]["transform"] != "months":
-        return ""
-    column = spec[0]["source"]
-    months = images.select(F.trunc(F.col(column), "month").alias("start")).distinct().limit(25).collect()
-    if not months or len(months) > 24:
-        return ""
-    field = f"target.{quote_identifier(column)}"
-    ranges = []
-    for row in months:
-        if row.start is None:
-            ranges.append(f"{field} IS NULL")
-        else:
-            start = f"DATE '{row.start.isoformat()}'"
-            ranges.append(f"({field} >= {start} AND {field} < add_months({start}, 1))")
-    return " AND (" + " OR ".join(sorted(ranges)) + ")"
-
-
-def merge_table(spark: SparkSession, staged: DataFrame, table: Table, changes: DataFrame | None) -> None:
-    """Apply a staged daily increment by physical key, including deletes."""
+def merge_table(spark: SparkSession, winners: DataFrame, table: Table) -> None:
+    """Apply a micro-batch by physical key, including deletes and month moves."""
     condition = " AND ".join(f"target.{key} = source.{key}" for key in map(quote_identifier, table.keys))
-    if changes is not None:
-        condition += month_predicate(changes, table)
     assignment = ", ".join(f"target.{col} = source.{col}" for col in map(quote_identifier, table.columns))
     names = ", ".join(map(quote_identifier, table.columns))
     values = ", ".join(f"source.{col}" for col in map(quote_identifier, table.columns))
@@ -189,5 +149,5 @@ def merge_table(spark: SparkSession, staged: DataFrame, table: Table, changes: D
         WHEN MATCHED THEN UPDATE SET {assignment}
         WHEN NOT MATCHED AND source._op <> 'd' THEN INSERT ({names}) VALUES ({values})
         """,
-        rows=staged,
+        rows=winners,
     )

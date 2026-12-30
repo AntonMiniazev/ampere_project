@@ -9,7 +9,6 @@ flowchart TD
     START(["Scheduled daily start<br/>04:15"])
     D_AMPERE__BRONZE__RAW_TO_ICEBERG__DAILY["bronze<br/>raw_to_iceberg<br/>daily<br/>schedule: upstream or manual"]
     D_AMPERE__BRONZE__RAW_TO_ICEBERG__FULL_REBUILD["bronze<br/>raw_to_iceberg<br/>full_rebuild<br/>schedule: manual"]
-    D_AMPERE__BRONZE__SPARK_STREAMING__TEST["bronze<br/>spark_streaming<br/>test<br/>schedule: manual / triggered"]
     D_AMPERE__CURIE__CACHE__DAILY["curie<br/>cache<br/>daily<br/>schedule: upstream or manual"]
     D_AMPERE__GOLD__DBT_DUCKDB__DAILY["gold<br/>dbt_duckdb<br/>daily<br/>schedule: upstream or manual"]
     D_AMPERE__GOLD__DBT_DUCKDB__FULL_REBUILD["gold<br/>dbt_duckdb<br/>full_rebuild<br/>schedule: manual"]
@@ -41,7 +40,6 @@ flowchart TD
 |---|---|---|---|
 | `ampere__bronze__raw_to_iceberg__daily` | upstream or manual | generation:v2, format:iceberg, layer:bronze, system:raw_to_iceberg, mode:daily | `dags/my_dags/ampere__bronze__raw_to_iceberg__daily.py` |
 | `ampere__bronze__raw_to_iceberg__full_rebuild` | manual | generation:v2, format:iceberg, layer:bronze, system:raw_to_iceberg, mode:full_rebuild | `dags/my_dags/ampere__bronze__raw_to_iceberg__full_rebuild.py` |
-| `ampere__bronze__spark_streaming__test` | manual / triggered | layer:bronze, format:iceberg, system:spark, mode:test | `dags/my_dags/ampere__bronze__spark_streaming__test.py` |
 | `ampere__curie__cache__daily` | upstream or manual | generation:v2, format:iceberg, layer:curie, system:cache, mode:daily | `dags/my_dags/ampere__curie__cache__daily.py` |
 | `ampere__gold__dbt_duckdb__daily` | upstream or manual | generation:v2, format:iceberg, layer:gold, system:dbt_duckdb, mode:daily | `dags/my_dags/ampere__gold__dbt_duckdb__daily.py` |
 | `ampere__gold__dbt_duckdb__full_rebuild` | manual | generation:v2, format:iceberg, layer:gold, system:dbt_duckdb, mode:full_rebuild | `dags/my_dags/ampere__gold__dbt_duckdb__full_rebuild.py` |

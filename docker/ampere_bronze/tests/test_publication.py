@@ -29,7 +29,7 @@ def test_require_dedicated_work_prefix(path):
         work_location(path, "a/run:id")
 
 
-def test_publish_only_after_both_stages_and_reuse_successful_preparation():
+def test_publish_only_after_both_stages_and_resume_completed_tables():
     state = {}
     events = []
 
@@ -39,10 +39,6 @@ def test_publish_only_after_both_stages_and_reuse_successful_preparation():
     def save(*args):
         state.clear()
         state.update(deepcopy(args[2]))
-
-    def prepare(_, table, *_args):
-        events.append(("prepare", table.name))
-        return {"staged": "unused", "changes": None}
 
     def apply(_, table, *_args):
         events.append(("apply", table.name))
@@ -55,44 +51,36 @@ def test_publish_only_after_both_stages_and_reuse_successful_preparation():
         patch("ampere_bronze.main.save_work", side_effect=save),
         patch("ampere_bronze.main.complete") as complete,
         patch("ampere_bronze.main.current_version", return_value=VERSION),
-        patch("ampere_bronze.main.prepare_table", side_effect=prepare),
-        patch("ampere_bronze.main.apply_table", side_effect=apply),
-        patch("ampere_bronze.main.delete_finished_staging") as clean,
+        patch("ampere_bronze.main.validate_target"),
+        patch("ampere_bronze.main.rebuild_table", side_effect=apply),
     ):
         spark = MagicMock()
         run(spark, "full", "dimensions", "run", None, ROOT)
         assert len(state["tables"]) == 11
         complete.assert_not_called()
-        clean.assert_not_called()
 
         with pytest.raises(RuntimeError, match="lost driver"):
             run(spark, "full", "facts", "run", None, ROOT)
         complete.assert_not_called()
-        clean.assert_not_called()
-        assert "order_product" in state["prepared"]
         assert "order_product" not in state["tables"]
 
         run(spark, "full", "facts", "run", None, ROOT)
-        assert events.count(("prepare", "order_product")) == 1
         assert events.count(("apply", "order_product")) == 2
         assert events.count(("apply", "orders")) == 1
         assert len(complete.call_args.args[2]["tables"]) == 16
-        clean.assert_called_once_with(spark, ROOT)
 
 
-def test_recreated_raw_is_rejected_before_a_daily_write():
-    from ampere_bronze.main import prepare_table
+def test_seed_checkpoint_requires_an_append_chain():
+    from ampere_bronze.streaming import append_boundary
 
-    before = {**VERSION, "raw_uuid": "old-raw"}
-    table = table_specs()[0]
-    with (
-        patch("ampere_bronze.main.validate_target"),
-        patch("ampere_bronze.main.current_version", return_value=VERSION),
-        patch("ampere_bronze.main.read_version") as read,
-        pytest.raises(RuntimeError, match="recreated"),
-    ):
-        prepare_table(MagicMock(), table, "daily", VERSION, before, ROOT)
-    read.assert_not_called()
+    first = {"snapshot-id": 1, "timestamp-ms": 100, "summary": {"operation": "append"}}
+    second = {"snapshot-id": 2, "parent-snapshot-id": 1, "timestamp-ms": 200, "summary": {"operation": "append"}}
+    assert append_boundary({"snapshots": [first, second]}, 1, 2) == 101
+    with pytest.raises(RuntimeError, match="checkpoint"):
+        append_boundary({"snapshots": [second]}, 1, 2)
+    second["summary"]["operation"] = "overwrite"
+    with pytest.raises(RuntimeError, match="non-append"):
+        append_boundary({"snapshots": [first, second]}, 1, 2)
 
 
 def test_daily_handoff_uses_raw_manifest_instead_of_newer_current_versions():
