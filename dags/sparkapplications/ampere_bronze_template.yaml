@@ -1,10 +1,6 @@
 {% import "ampere_shared_jars.jinja" as ivy %}
 {% import "ampere_spark_history.jinja" as history %}
-{% set trial = streaming_trial | default(false) %}
-{% set stage = 'streaming-test' if trial else task.task_id.rsplit('_', 1)[-1] %}
-{% if task.task_id == 'compact__ampere_downstream' %}
-{% set stage = 'maintenance' %}
-{% endif %}
+{% set stage = 'maintenance' if task.task_id == 'compact__ampere_downstream' else task.task_id.rsplit('_', 1)[-1] %}
 {% set mode = 'full' if dag.dag_id.endswith('__full_rebuild') else 'daily' %}
 {% set candidate = params.bronze_image_override if stage == 'maintenance' else params.image_override %}
 {% set catalogs = [('iceberg_ampere_raw', storage.warehouse), ('iceberg_ampere_bronze', downstream_warehouses.bronze)] %}
@@ -20,14 +16,8 @@ spec:
   type: Python
   mode: cluster
   sparkVersion: "4.1.4"
-  image: "{{ candidate if trial else (candidate or ('ghcr.io/antonminiazev/ampere-bronze:' ~ var.value.ampere_pipeline_image_tag)) }}"
+  image: "{{ candidate or ('ghcr.io/antonminiazev/ampere-bronze:' ~ var.value.ampere_pipeline_image_tag) }}"
   imagePullSecrets: [ghcr-pull]
-{% if trial %}
-  mainApplicationFile: local:///opt/spark/app/ampere_bronze_spark_streaming/main.py
-  arguments:
-    - "--table={{ params.table }}"
-    - "--compare={{ params.compare }}"
-{% else %}
   mainApplicationFile: local:///opt/spark/app/ampere_bronze/main.py
   arguments:
     - --stage
@@ -38,7 +28,6 @@ spec:
     - "--input-publication-id={{ input_publication_id(dag_run.conf or {}) }}"
     - --work-prefix
     - "s3a://{{ downstream_warehouses.bronze }}/publications"
-{% endif %}
   restartPolicy:
     type: Never
   sparkConf:

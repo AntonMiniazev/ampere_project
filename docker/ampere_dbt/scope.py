@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from pathlib import PurePosixPath
-from urllib.parse import urlparse
-
-from catalog import CONTRACT, ident, literal, pinned_sql, relation
+from catalog import CONTRACT, ident, pinned_sql, relation
 
 BRONZE = "iceberg_bronze.bronze"
 OLD = "previous_silver"
@@ -20,45 +16,45 @@ FACTS = (
 CHILDREN = ("order_product", "order_status_history", "payments", "delivery_tracking")
 
 
-def change_path(path: str) -> str:
-    """Translate the Bronze Spark URI to DuckDB's S3 Parquet glob."""
-    parsed = urlparse(path)
-    if (
-        parsed.scheme not in {"s3", "s3a"}
-        or parsed.netloc != "ampere-bronze"
-        or parsed.username
-        or parsed.password
-        or parsed.query
-        or parsed.fragment
-        or any(part in (".", "..") for part in PurePosixPath(parsed.path).parts)
-        or any(char in parsed.path for char in "*?[]")
-    ):
-        raise ValueError("Expected a Bronze publication change directory")
-    return f"s3://{parsed.netloc}{parsed.path.rstrip('/')}/*.parquet"
-
-
-def prepare_changed_rows(con, publications: list[dict]) -> set[str]:
-    """Load old and new row images for every unconsumed Bronze publication."""
-    grouped = defaultdict(list)
-    for publication in publications:
-        for table, path in publication["changes"].items():
-            grouped[table].append(change_path(path))
+def prepare_changed_rows(con, previous: dict, current: dict) -> set[str]:
+    """Read net old and new images between the published Iceberg snapshots."""
     con.execute("CREATE SCHEMA silver_control")
     expected = {spec.name for spec in CONTRACT.layer_tables("ampere_bronze")}
-    if set(grouped) - expected:
-        raise ValueError("Unexpected table in Bronze publication change files")
+    if set(previous) != expected or set(current) != expected:
+        raise ValueError("Incomplete Bronze snapshot boundary")
+    changed = set()
     for table in sorted(expected):
         target = relation("ampere_work", "silver_control", table)
-        # Empty placeholders support joins without marking the table as changed.
-        paths = sorted(set(grouped.get(table, ())))
-        if paths:
-            list_sql = ", ".join(literal(path) for path in paths)
-            con.execute(
-                f"CREATE TABLE {target} AS SELECT * FROM read_parquet([{list_sql}])"
+        before, after = previous[table], current[table]
+        if before["uuid"] != after["uuid"]:
+            raise RuntimeError(f"Bronze {table} was recreated. Rebuild Silver.")
+        latest = f"SELECT * FROM {BRONZE}.{ident(table)}"
+        if before["snapshot_id"] == after["snapshot_id"]:
+            con.execute(f"CREATE TABLE {target} AS {latest} LIMIT 0")
+            continue
+        remote = relation("published_input", "ampere_bronze", table)
+        older = pinned_sql(con, remote, before)
+        key_columns = tuple(map(ident, CONTRACT.table("ampere_raw", table).ingestion["entity_keys"]))
+        keys = ", ".join(key_columns)
+        first_key = key_columns[0]
+        # Whole-row equality suppresses unchanged rows carried over by rewrites.
+        # Each snapshot has one row per physical key. A changed key emits both images.
+        con.execute(f"""
+            CREATE TABLE {target} AS
+            SELECT unnest(image)
+            FROM (
+                SELECT unnest([
+                    CASE WHEN older.{first_key} IS NOT NULL THEN older END,
+                    CASE WHEN newer.{first_key} IS NOT NULL THEN newer END
+                ]) AS image
+                FROM ({older}) AS older FULL JOIN ({latest}) AS newer USING ({keys})
+                WHERE older IS DISTINCT FROM newer
             )
-        else:
-            con.execute(f"CREATE TABLE {target} AS SELECT * FROM {BRONZE}.{ident(table)} LIMIT 0")
-    return set(grouped)
+            WHERE image IS NOT NULL
+        """)
+        if con.execute(f"SELECT EXISTS (SELECT 1 FROM {target})").fetchone()[0]:
+            changed.add(table)
+    return changed
 
 
 def prepare_previous_silver(con, previous: dict) -> None:

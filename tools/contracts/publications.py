@@ -98,12 +98,17 @@ def begin(layer, publication_id, mode, input_id=None):
                 (layer, publication_id, mode, input_id or None, source["seq"] if source else None),
             ).fetchone()
 
-        inputs, pending = {}, []
+        inputs, previous_inputs, pending = {}, {}, []
         if parent:
             inputs = db.execute(
                 "SELECT output FROM ampere_pipeline.publications WHERE seq=%s", (run["upstream_seq"],)
             ).fetchone()["output"]
             if mode == "daily":
+                if layer == "silver":
+                    previous_inputs = db.execute(
+                        "SELECT output FROM ampere_pipeline.publications WHERE seq=%s",
+                        (previous["upstream_seq"],),
+                    ).fetchone()["output"]
                 changes = db.execute(
                     """SELECT mode,output FROM ampere_pipeline.publications
                        WHERE layer=%s AND seq > %s AND seq <= %s ORDER BY seq""",
@@ -117,6 +122,7 @@ def begin(layer, publication_id, mode, input_id=None):
             mode=mode,
             completed=False,
             inputs=inputs,
+            previous_inputs=previous_inputs,
             previous=previous["output"] if previous and mode == "daily" else {},
             work=run["work"],
             pending=pending,

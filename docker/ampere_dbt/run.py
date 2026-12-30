@@ -30,7 +30,7 @@ def build(layer: str, mode: str, scratch: Path, job: dict) -> dict:
         attach_pinned_input(con, workspace, upstream, read_only=False)
         prepare_pinned(con, upstream, job["inputs"])
         if layer == "silver" and mode == "daily":
-            changed = prepare_changed_rows(con, job["pending"])
+            changed = prepare_changed_rows(con, job["previous_inputs"]["tables"], job["inputs"]["tables"])
             write_affected_ids(con, changed)
     write_profile(workspace, upstream, layer, profile)
 

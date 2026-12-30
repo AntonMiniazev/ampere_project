@@ -2,13 +2,13 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import duckdb
 
-from catalog import pinned_sql
+from catalog import CONTRACT, pinned_sql
 from publish import merge_slice
-from scope import change_path, client_transition_dates, gold_months, prepare_changed_rows, write_affected_ids
+from scope import client_transition_dates, gold_months, prepare_changed_rows, write_affected_ids
 
 
 class ChangeScopeTests(unittest.TestCase):
@@ -67,29 +67,27 @@ class ChangeScopeTests(unittest.TestCase):
         ).fetchall()
         self.assertEqual([day.isoformat() for (day,) in days], ["2026-01-01"])
 
-    def test_bronze_change_uris_are_scoped_to_bronze_bucket(self):
-        self.assertEqual(
-            change_path("s3a://ampere-bronze/stage/run/changes/orders"),
-            "s3://ampere-bronze/stage/run/changes/orders/*.parquet",
-        )
-        for path in (
-            "s3://bronze/stage/orders",
-            "s3://ampere-bronze-other/stage/orders",
-            "s3://ampere-bronze/stage/../orders",
-            "s3://ampere-bronze/stage/*",
-        ):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                change_path(path)
-
 
 class ChangedTableTests(unittest.TestCase):
-    def test_only_tables_with_change_files_are_reported(self):
-        for changes in ({}, {"orders": "s3a://ampere-bronze/run/changes/orders"}):
-            with self.subTest(changes=changes):
-                con = Mock()
-                self.assertEqual(prepare_changed_rows(con, [{"changes": changes}]), set(changes))
-                # Unchanged tables still have empty relations for dependency joins.
-                self.assertTrue(any("LIMIT 0" in call.args[0] for call in con.execute.call_args_list))
+    def test_snapshot_diff_emits_inserts_deletes_and_both_update_images(self):
+        with duckdb.connect(":memory:") as con:
+            con.execute("ATTACH ':memory:' AS iceberg_bronze")
+            con.execute("ATTACH ':memory:' AS ampere_work")
+            con.execute("USE ampere_work")
+            con.execute("CREATE SCHEMA iceberg_bronze.bronze")
+            tables = {spec.name for spec in CONTRACT.layer_tables("ampere_bronze")}
+            for name in tables:
+                con.execute(f"CREATE TABLE iceberg_bronze.bronze.{name} (id INTEGER, value INTEGER)")
+            con.execute("INSERT INTO iceberg_bronze.bronze.orders VALUES (1, 11), (3, 30), (4, NULL)")
+            previous = dict.fromkeys(tables, {"uuid": "same", "snapshot_id": 1})
+            current = {**previous, "orders": {"uuid": "same", "snapshot_id": 2}}
+            with patch("scope.pinned_sql", return_value="SELECT * FROM (VALUES (1, 10), (2, 20), (4, NULL)) v(id, value)"):
+                self.assertEqual(prepare_changed_rows(con, previous, current), {"orders"})
+            self.assertEqual(
+                con.execute("SELECT * FROM silver_control.orders ORDER BY id, value").fetchall(),
+                [(1, 10), (1, 11), (2, 20), (3, 30)],
+            )
+            self.assertEqual(con.execute("SELECT count(*) FROM silver_control.clients").fetchone()[0], 0)
 
 
 class PublicationSliceTests(unittest.TestCase):

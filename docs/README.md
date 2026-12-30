@@ -7,19 +7,17 @@ The [flow diagram](dataflow/generated/project_dataflow.md), [DAG graph](dataflow
 - PostgreSQL stores business state and generator batch controls. Debezium delivers committed changes to nine Kafka topics.
 - The first daily run creates the canonical batch. Each new manual trigger for the latest completed date adds a supplemental batch. Airflow task retries reuse the batch for that run ID. Additional orders use the configured arrival hours, with fulfillment resuming after each store's last recorded activity. Orders beyond available courier capacity carry over.
 - Spark runs sequential AvailableNow streams with per-table MinIO checkpoints. Raw also observes seven PostgreSQL tables through JDBC and records changes.
-- Bronze pins Raw snapshots and applies the latest change per physical key. Silver publishes affected order slices and lookup tables. Gold recomputes complete affected months.
+- Daily Bronze uses Spark AvailableNow to consume the published Raw append boundary and apply the latest change per physical key. Silver derives affected rows from pinned Bronze snapshots. Gold recomputes complete affected months.
 - The publication ledger in `ampere_pipeline.publications` records input and output snapshots and supports retries. Full rebuilds run individually in Bronze, Silver, Gold order.
 - Curie reads published Gold through Flight SQL. `ampere_curie_cache_enabled` controls the refresh handoff.
 
 Contract v10 declares 16 Raw, 16 Bronze, 18 Silver and eight Gold tables. Regenerate the Raw and Bronze definitions after source schema changes with `uv run --locked python -m tools.contracts.generate_ampere_raw`. Maintain Silver and Gold definitions in the contract and dbt project.
 
-## Bronze streaming trial
+## Bronze streaming and Silver changes
 
-The manual DAG `ampere__bronze__spark_streaming__test` requires an `image_override` of the form `ghcr.io/antonminiazev/ampere-bronze@sha256:<64 lowercase hex digits>`. The candidate includes the experimental package. The DAG uses the Raw mutation pool and has no downstream handoff.
+Bronze starts a per-table checkpoint from the previous published Raw snapshot and records the location with each completed Bronze publication. The manual Bronze rebuild reconstructs complete state from pinned Raw, after which the next daily stream starts a fresh checkpoint. Retain the Iceberg snapshots needed by every active checkpoint and downstream publication.
 
-Start with the default `table=order_product`. Each AvailableNow query reads production Raw and merges into its own `ampere_bronze.test_<table>` with a stable checkpoint under `s3a://ampere-bronze/experiments/bronze-streaming/v1/<table>`. Run again after a new Raw publication to measure incremental processing. Select `all` to run dimensions then facts sequentially.
-
-The default `compare=published` compares every business row with the matching completed Bronze snapshot. When the latest publication covers different input, it reconstructs the expected output from the fixed Raw snapshot. Use `rebuild` to force that check or `off` to measure the stream alone. Compare the logged stream time separately from validation. Cross-batch ordering and replay parity must be established before production adoption.
+Silver reads the Bronze snapshots from its last successful input and the new publication via DuckDB Iceberg time travel. It compares only tables with a changed snapshot ID, emits both row images for changed keys and scopes recomputation from those images. Comparison can scan both versions of a changed table. The publication ledger holds snapshot IDs and retry state.
 
 ## Runtime
 
