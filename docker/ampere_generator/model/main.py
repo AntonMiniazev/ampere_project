@@ -5,6 +5,7 @@ committed batch identifiers.
 """
 
 import argparse
+import os
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
@@ -93,6 +94,7 @@ def run_generation(
                 spec.start_date,
                 root_seed=spec.seed,
                 request_id=spec.request_id,
+                manual_run_id=os.environ.get("AMPERE_MANUAL_RUN_ID") or None,
                 **options,
             )
 

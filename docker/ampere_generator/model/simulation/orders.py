@@ -163,6 +163,7 @@ def simulate_store_day(
     payment_method: str,
     settlement_delay_days: int,
     resume_at: datetime | None = None,
+    extra_demand: bool = False,
 ) -> StoreDayResult:
     """Simulate business changes for one store and date.
 
@@ -190,6 +191,7 @@ def simulate_store_day(
         payment_method: Method assigned to new payments.
         settlement_delay_days: Days from order creation to planned payment.
         resume_at: Optional earliest time for supplemental activity.
+        extra_demand: Allow more arrivals during the original business hours.
 
     Returns:
         Ordered logical mutations and the store state for the following date.
@@ -205,7 +207,9 @@ def simulate_store_day(
         arrival_start_hour=arrival_start_hour,
         arrival_end_hour=arrival_end_hour,
         basket_chunk_size=basket_chunk_size,
-        resume_at=resume_at,
+        # A completed shift can leave no arrival window. Only fulfillment must
+        # resume after the store's last recorded activity for a manual repeat.
+        resume_at=None if extra_demand else resume_at,
     )
     fulfillment = fulfill_store_day(
         state,

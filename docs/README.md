@@ -5,6 +5,7 @@ The [flow diagram](dataflow/generated/project_dataflow.md), [DAG graph](dataflow
 ## Publication
 
 - PostgreSQL stores business state and generator batch controls. Debezium delivers committed changes to nine Kafka topics.
+- The first daily run creates the canonical batch. Each new manual trigger for the latest completed date adds a supplemental batch. Airflow task retries reuse the batch for that run ID. Additional orders use the configured arrival hours, with fulfillment resuming after each store's last recorded activity. Orders beyond available courier capacity carry over.
 - Spark runs sequential AvailableNow streams with per-table MinIO checkpoints. Raw also observes seven PostgreSQL tables through JDBC and records changes.
 - Bronze pins Raw snapshots and applies the latest change per physical key. Silver publishes affected order slices and lookup tables. Gold recomputes complete affected months.
 - The publication ledger in `ampere_pipeline.publications` records input and output snapshots and supports retries. Full rebuilds run individually in Bronze, Silver, Gold order.
